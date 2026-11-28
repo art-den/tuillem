@@ -102,14 +102,19 @@ pub trait Provider: Send + Sync {
 
     /// Reasoning effort levels supported for `model` (excluding `Default`).
     async fn reasoning_efforts(&self, _model: &str) -> Vec<ReasoningEffort> {
-        vec![
-            ReasoningEffort::Minimal,
-            ReasoningEffort::Low,
-            ReasoningEffort::Medium,
-            ReasoningEffort::High,
-            ReasoningEffort::Xhigh,
-        ]
+        static_reasoning_efforts()
     }
+}
+
+/// Static full effort list used when capabilities cannot be discovered.
+pub fn static_reasoning_efforts() -> Vec<ReasoningEffort> {
+    vec![
+        ReasoningEffort::Minimal,
+        ReasoningEffort::Low,
+        ReasoningEffort::Medium,
+        ReasoningEffort::High,
+        ReasoningEffort::Xhigh,
+    ]
 }
 
 // ---------------------------------------------------------------------------
@@ -123,8 +128,13 @@ pub fn create_provider(config: &ProviderConfig) -> Result<Arc<dyn Provider>, Pro
                 .api_key
                 .as_deref()
                 .ok_or_else(|| ProviderError::Config("Anthropic requires an api_key".into()))?;
+            let base_url = config
+                .base_url
+                .as_deref()
+                .unwrap_or("https://api.anthropic.com/v1");
             Ok(Arc::new(anthropic::AnthropicProvider::new(
                 api_key,
+                base_url,
                 config.models.clone(),
             )))
         }
