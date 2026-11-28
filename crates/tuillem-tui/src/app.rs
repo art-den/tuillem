@@ -592,7 +592,7 @@ impl App {
                     return;
                 }
                 KeyCode::Char('k') => {
-                    self.overlay = Overlay::Control(ControlPanel::new());
+                    self.overlay = Overlay::Control(ControlPanel::new(self.config_show_thinking));
                     return;
                 }
                 KeyCode::Char('o') => {
