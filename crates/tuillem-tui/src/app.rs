@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use tokio::sync::mpsc;
 use tracing::{debug, warn};
+use tuillem_config::ReasoningEffort;
 use tuillem_core::{
     actions::{Action, Event},
     state::AppState,
@@ -48,6 +49,7 @@ pub struct SelectionPopup {
 pub enum PopupKind {
     Model,
     Provider,
+    Effort,
 }
 
 #[derive(Debug, Clone)]
@@ -271,6 +273,7 @@ impl App {
             &self.state.current_model,
             self.state.is_streaming,
             &self.theme,
+            self.state.reasoning_effort.short_label(),
         );
 
         // Draw overlay on top if active
@@ -961,6 +964,11 @@ impl App {
                                 });
                             }
                         }
+                        PopupKind::Effort => {
+                            if let Ok(effort) = selected_item.parse::<ReasoningEffort>() {
+                                let _ = self.action_tx.send(Action::SetReasoningEffort { effort });
+                            }
+                        }
                     }
                 }
                 _ => {}
@@ -1395,6 +1403,25 @@ impl App {
         });
     }
 
+    fn open_effort_popup(&mut self) {
+        let mut items: Vec<String> = vec![ReasoningEffort::Default.full_name().to_string()];
+        items.extend(
+            self.state
+                .available_efforts
+                .iter()
+                .map(|e| e.full_name().to_string()),
+        );
+        let current = self.state.reasoning_effort.full_name();
+        let selected = items.iter().position(|i| i == current).unwrap_or(0);
+
+        self.overlay = Overlay::Selection(SelectionPopup {
+            title: "Reasoning Effort".to_string(),
+            items,
+            selected,
+            kind: PopupKind::Effort,
+        });
+    }
+
     fn open_provider_popup(&mut self) {
         let providers: Vec<String> = self
             .available_models
@@ -1653,6 +1680,16 @@ impl App {
             let _ = self
                 .action_tx
                 .send(Action::SetThinking { enabled: thinking });
+        }
+
+        // Apply reasoning effort (badge updates via Event::ReasoningEffortChanged;
+        // the Coordinator is the single writer of this state).
+        if let Some(effort) = result.set_effort {
+            let _ = self.action_tx.send(Action::SetReasoningEffort { effort });
+        }
+
+        if result.show_effort_popup {
+            self.open_effort_popup();
         }
 
         // Apply system prompt

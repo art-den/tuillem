@@ -66,6 +66,17 @@ impl ReasoningEffort {
         }
     }
 
+    pub fn full_name(&self) -> &'static str {
+        match self {
+            ReasoningEffort::Default => "Default",
+            ReasoningEffort::Minimal => "Minimal",
+            ReasoningEffort::Low => "Low",
+            ReasoningEffort::Medium => "Medium",
+            ReasoningEffort::High => "High",
+            ReasoningEffort::Xhigh => "Xhigh",
+        }
+    }
+
     pub fn short_label(&self) -> &'static str {
         match self {
             ReasoningEffort::Default => "default",

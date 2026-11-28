@@ -31,6 +31,7 @@ impl Input {
         current_model: &str,
         is_streaming: bool,
         theme: &Theme,
+        effort_label: &str,
     ) {
         let status = if is_streaming { " streaming... " } else { "" };
 
@@ -40,6 +41,10 @@ impl Input {
                 Style::default()
                     .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                format!(" effort:{effort_label} "),
+                Style::default().fg(theme.thinking_fg),
             ),
             Span::styled(status, Style::default().fg(theme.warning)),
         ]);

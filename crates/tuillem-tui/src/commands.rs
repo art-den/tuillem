@@ -1,3 +1,4 @@
+use tuillem_config::ReasoningEffort;
 use tuillem_core::actions::Action;
 
 /// Result of parsing a slash command.
@@ -13,6 +14,10 @@ pub struct CommandResult {
     pub show_help: bool,
     /// Whether to toggle thinking on.
     pub set_thinking: Option<bool>,
+    /// Reasoning effort level to set (Coordinator remains the source of truth).
+    pub set_effort: Option<ReasoningEffort>,
+    /// Whether to open the reasoning-effort selection popup.
+    pub show_effort_popup: bool,
     /// Whether to set system prompt for this session.
     pub set_system_prompt: Option<String>,
     /// Whether to request clearing the conversation (needs confirmation).
@@ -33,6 +38,8 @@ impl CommandResult {
             error: None,
             show_help: false,
             set_thinking: None,
+            set_effort: None,
+            show_effort_popup: false,
             set_system_prompt: None,
             request_clear: false,
             initial_message: None,
@@ -48,6 +55,8 @@ impl CommandResult {
             error: None,
             show_help: false,
             set_thinking: None,
+            set_effort: None,
+            show_effort_popup: false,
             set_system_prompt: None,
             request_clear: false,
             initial_message: None,
@@ -63,6 +72,8 @@ impl CommandResult {
             error: Some(error.into()),
             show_help: false,
             set_thinking: None,
+            set_effort: None,
+            show_effort_popup: false,
             set_system_prompt: None,
             request_clear: false,
             initial_message: None,
@@ -78,6 +89,8 @@ impl CommandResult {
             error: None,
             show_help: true,
             set_thinking: None,
+            set_effort: None,
+            show_effort_popup: false,
             set_system_prompt: None,
             request_clear: false,
             initial_message: None,
@@ -190,7 +203,7 @@ pub fn parse_command(input: &str, prefix: &str, ctx: &CommandContext) -> Option<
 fn parse_set_command(args: &str, ctx: &CommandContext) -> CommandResult {
     if args.is_empty() {
         return CommandResult::err(
-            "Usage: /set <think|nothink|model <name>|provider <name>|system <prompt>>",
+            "Usage: /set <think|nothink|effort [level]|model <name>|provider <name>|system <prompt>>",
         );
     }
 
@@ -208,6 +221,25 @@ fn parse_set_command(args: &str, ctx: &CommandContext) -> CommandResult {
             let mut r = CommandResult::ok("Thinking disabled");
             r.set_thinking = Some(false);
             r
+        }
+        "effort" => {
+            if sub_args.is_empty() {
+                let mut r = CommandResult::ok("");
+                r.show_effort_popup = true;
+                return r;
+            }
+            match sub_args.parse::<ReasoningEffort>() {
+                Ok(effort) => {
+                    let mut r =
+                        CommandResult::ok(format!("Reasoning effort: {}", effort.full_name()));
+                    r.set_effort = Some(effort);
+                    r
+                }
+                Err(_) => CommandResult::err(format!(
+                    "Unknown effort '{}'. Levels: default, minimal, low, medium, high, xhigh",
+                    sub_args
+                )),
+            }
         }
         "model" => {
             if sub_args.is_empty() {
@@ -308,7 +340,7 @@ fn parse_set_command(args: &str, ctx: &CommandContext) -> CommandResult {
             r
         }
         _ => CommandResult::err(format!(
-            "Unknown set option: '{}'. Options: think, nothink, model, provider, system",
+            "Unknown set option: '{}'. Options: think, nothink, effort, model, provider, system",
             sub
         )),
     }
@@ -403,6 +435,10 @@ pub fn render_commands_help(
         Line::from(vec![
             Span::styled(format!("  {}set nothink    ", p), normal),
             Span::styled("Disable thinking mode", dim),
+        ]),
+        Line::from(vec![
+            Span::styled(format!("  {}set effort [l] ", p), normal),
+            Span::styled("Set reasoning effort (popup if empty)", dim),
         ]),
         Line::from(vec![
             Span::styled(format!("  {}set model <n>  ", p), normal),
@@ -509,7 +545,7 @@ pub fn render_commands_help(
 pub fn commands_help_max_scroll(area: ratatui::layout::Rect) -> u16 {
     let popup_height = 30u16.min(area.height.saturating_sub(4));
     let inner_height = popup_height.saturating_sub(2);
-    let total_lines: u16 = 21; // number of lines in the commands help content
+    let total_lines: u16 = 22; // number of lines in the commands help content
     total_lines.saturating_sub(inner_height)
 }
 
@@ -597,6 +633,36 @@ mod tests {
         let ctx = test_ctx();
         let result = parse_command("/set nothink", "/", &ctx).unwrap();
         assert_eq!(result.set_thinking, Some(false));
+    }
+
+    #[test]
+    fn test_set_effort_with_level() {
+        let ctx = test_ctx();
+        let r = parse_command("/set effort high", "/", &ctx).unwrap();
+        assert_eq!(r.set_effort, Some(ReasoningEffort::High));
+        assert_eq!(r.message.as_deref(), Some("Reasoning effort: High"));
+    }
+
+    #[test]
+    fn test_set_effort_default_level() {
+        let ctx = test_ctx();
+        let r = parse_command("/set effort default", "/", &ctx).unwrap();
+        assert_eq!(r.set_effort, Some(ReasoningEffort::Default));
+    }
+
+    #[test]
+    fn test_set_effort_no_args_opens_popup() {
+        let ctx = test_ctx();
+        let r = parse_command("/set effort", "/", &ctx).unwrap();
+        assert!(r.show_effort_popup);
+        assert_eq!(r.set_effort, None);
+    }
+
+    #[test]
+    fn test_set_effort_unknown_level() {
+        let ctx = test_ctx();
+        let r = parse_command("/set effort turbo", "/", &ctx).unwrap();
+        assert!(r.error.unwrap().contains("turbo"));
     }
 
     #[test]
