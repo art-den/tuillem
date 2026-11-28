@@ -130,7 +130,7 @@ impl Provider for OllamaProvider {
     }
 
     async fn reasoning_efforts(&self, model: &str) -> Vec<ReasoningEffort> {
-        // Capabilities are per-model; /api/show is a cheap local call, no caching.
+        // Per-model capabilities; levels aren't cached, but ThinkMode is recorded as a side effect.
         let url = format!("{}/api/show", self.base_url);
         let fut = async {
             let response = self

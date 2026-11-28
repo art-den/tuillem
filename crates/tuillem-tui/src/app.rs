@@ -1420,6 +1420,7 @@ impl App {
                 .map(|e| e.full_name().to_string()),
         );
         let current = self.state.reasoning_effort.full_name();
+        // Falls back to highlighting "Default" when the current effort is not in the list.
         let selected = items.iter().position(|i| i == current).unwrap_or(0);
 
         self.overlay = Overlay::Selection(SelectionPopup {
