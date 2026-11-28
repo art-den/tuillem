@@ -12,6 +12,7 @@ use crate::theme::Theme;
 pub enum ControlAction {
     SwitchModel,
     SwitchProvider,
+    SetReasoningEffort,
     NewConversation,
     RegenerateResponse,
     SaveTranscript,
@@ -23,6 +24,7 @@ impl ControlAction {
     pub const ALL: &'static [ControlAction] = &[
         ControlAction::SwitchModel,
         ControlAction::SwitchProvider,
+        ControlAction::SetReasoningEffort,
         ControlAction::NewConversation,
         ControlAction::RegenerateResponse,
         ControlAction::SaveTranscript,
@@ -34,6 +36,7 @@ impl ControlAction {
         match self {
             ControlAction::SwitchModel => "Switch Model",
             ControlAction::SwitchProvider => "Switch Provider",
+            ControlAction::SetReasoningEffort => "Set Reasoning Effort",
             ControlAction::NewConversation => "New Conversation",
             ControlAction::RegenerateResponse => "Regenerate Response",
             ControlAction::SaveTranscript => "Save Transcript",
@@ -46,6 +49,7 @@ impl ControlAction {
         match self {
             ControlAction::SwitchModel => "Ctrl+K > m",
             ControlAction::SwitchProvider => "Ctrl+K > p",
+            ControlAction::SetReasoningEffort => "",
             ControlAction::NewConversation => "Ctrl+N",
             ControlAction::RegenerateResponse => "Ctrl+R",
             ControlAction::SaveTranscript => "",

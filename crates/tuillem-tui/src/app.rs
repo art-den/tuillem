@@ -1015,6 +1015,9 @@ impl App {
             ControlAction::SwitchProvider => {
                 self.open_provider_popup();
             }
+            ControlAction::SetReasoningEffort => {
+                self.open_effort_popup();
+            }
             ControlAction::NewConversation => {
                 let _ = self.action_tx.send(Action::CreateSession {
                     title: "New Chat".to_string(),
