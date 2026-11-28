@@ -75,7 +75,7 @@ impl ReasoningEffort {
             ReasoningEffort::Low => "Low",
             ReasoningEffort::Medium => "Medium",
             ReasoningEffort::High => "High",
-            ReasoningEffort::Xhigh => "Xhigh",
+            ReasoningEffort::Xhigh => "Extra High",
             ReasoningEffort::Max => "Max",
         }
     }
@@ -593,6 +593,7 @@ ui:
         assert_eq!(ReasoningEffort::Minimal.short_label(), "min");
         assert_eq!(ReasoningEffort::Medium.short_label(), "med");
         assert_eq!(ReasoningEffort::Xhigh.short_label(), "xhigh");
+        assert_eq!(ReasoningEffort::Xhigh.full_name(), "Extra High");
         assert_eq!(ReasoningEffort::Max.short_label(), "max");
         assert_eq!(ReasoningEffort::Default.short_label(), "default");
         assert!(!ReasoningEffort::Default.is_set());

@@ -965,9 +965,23 @@ impl App {
                             }
                         }
                         PopupKind::Effort => {
-                            if let Ok(effort) = selected_item.parse::<ReasoningEffort>() {
-                                let _ = self.action_tx.send(Action::SetReasoningEffort { effort });
-                            }
+                            // Resolve by display label (full_name), which stays
+                            // correct even if available_efforts changed while
+                            // the popup was open; labels need not be parseable.
+                            let effort = if selected_item == ReasoningEffort::Default.full_name() {
+                                ReasoningEffort::Default
+                            } else {
+                                match self
+                                    .state
+                                    .available_efforts
+                                    .iter()
+                                    .find(|e| e.full_name() == selected_item)
+                                {
+                                    Some(e) => *e,
+                                    None => return,
+                                }
+                            };
+                            let _ = self.action_tx.send(Action::SetReasoningEffort { effort });
                         }
                     }
                 }
