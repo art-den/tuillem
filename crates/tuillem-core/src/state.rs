@@ -1,3 +1,6 @@
+use tuillem_config::ReasoningEffort;
+use tuillem_provider::static_reasoning_efforts;
+
 use crate::actions::{Event, MessageView, SearchResultView, SessionSummary};
 
 #[derive(Debug, Clone)]
@@ -26,6 +29,8 @@ pub struct AppState {
     pub is_streaming: bool,
     pub current_provider: String,
     pub current_model: String,
+    pub reasoning_effort: ReasoningEffort,
+    pub available_efforts: Vec<ReasoningEffort>,
     pub search_results: Vec<SearchResultView>,
     pub search_query: String,
     pub pending_tool_call: Option<PendingToolCall>,
@@ -40,6 +45,7 @@ impl AppState {
         Self {
             current_provider: provider,
             current_model: model,
+            available_efforts: static_reasoning_efforts(),
             ..Default::default()
         }
     }
@@ -147,6 +153,19 @@ impl AppState {
                 self.current_provider = provider.clone();
                 self.current_model = model.clone();
             }
+            Event::ReasoningEffortChanged { effort } => {
+                self.reasoning_effort = *effort;
+            }
+            Event::EffortsChanged {
+                provider,
+                model,
+                levels,
+            } => {
+                // Drop stale out-of-order lookups for a previous provider/model.
+                if provider == &self.current_provider && model == &self.current_model {
+                    self.available_efforts = levels.clone();
+                }
+            }
         }
     }
 }
@@ -241,5 +260,65 @@ mod tests {
         });
         assert_eq!(state.current_provider, "openai");
         assert_eq!(state.current_model, "gpt-4");
+    }
+
+    #[test]
+    fn test_reasoning_effort_defaults() {
+        let state = AppState::new("anthropic".into(), "claude-3".into());
+        assert_eq!(state.reasoning_effort, ReasoningEffort::Default);
+        assert_eq!(
+            state.available_efforts,
+            vec![
+                ReasoningEffort::Minimal,
+                ReasoningEffort::Low,
+                ReasoningEffort::Medium,
+                ReasoningEffort::High,
+                ReasoningEffort::Xhigh,
+                ReasoningEffort::Max,
+            ]
+        );
+    }
+
+    #[test]
+    fn test_reasoning_effort_changed() {
+        let mut state = AppState::new("anthropic".into(), "claude-3".into());
+        state.apply_event(&Event::ReasoningEffortChanged {
+            effort: ReasoningEffort::High,
+        });
+        assert_eq!(state.reasoning_effort, ReasoningEffort::High);
+    }
+
+    #[test]
+    fn test_efforts_changed_applies_matching_event() {
+        let mut state = AppState::new("ollama".into(), "llama3".into());
+        state.apply_event(&Event::EffortsChanged {
+            provider: "ollama".into(),
+            model: "llama3".into(),
+            levels: vec![ReasoningEffort::Low],
+        });
+        assert_eq!(state.available_efforts, vec![ReasoningEffort::Low]);
+    }
+
+    #[test]
+    fn test_efforts_changed_ignores_stale_events() {
+        let mut state = AppState::new("ollama".into(), "llama3".into());
+        // Switch to a new model first; a late event for the old one must be dropped.
+        state.apply_event(&Event::ModelSwitched {
+            provider: "ollama".into(),
+            model: "mistral".into(),
+        });
+        state.apply_event(&Event::EffortsChanged {
+            provider: "ollama".into(),
+            model: "llama3".into(),
+            levels: vec![ReasoningEffort::High],
+        });
+        assert_eq!(state.available_efforts, static_reasoning_efforts());
+        // Wrong provider is dropped too.
+        state.apply_event(&Event::EffortsChanged {
+            provider: "other".into(),
+            model: "mistral".into(),
+            levels: vec![ReasoningEffort::High],
+        });
+        assert_eq!(state.available_efforts, static_reasoning_efforts());
     }
 }

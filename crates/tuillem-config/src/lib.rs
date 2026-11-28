@@ -42,6 +42,82 @@ pub enum ProviderType {
     Ollama,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReasoningEffort {
+    #[default]
+    Default,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+}
+
+impl ReasoningEffort {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ReasoningEffort::Default => "default",
+            ReasoningEffort::Minimal => "minimal",
+            ReasoningEffort::Low => "low",
+            ReasoningEffort::Medium => "medium",
+            ReasoningEffort::High => "high",
+            ReasoningEffort::Xhigh => "xhigh",
+            ReasoningEffort::Max => "max",
+        }
+    }
+
+    pub fn full_name(&self) -> &'static str {
+        match self {
+            ReasoningEffort::Default => "Default",
+            ReasoningEffort::Minimal => "Minimal",
+            ReasoningEffort::Low => "Low",
+            ReasoningEffort::Medium => "Medium",
+            ReasoningEffort::High => "High",
+            ReasoningEffort::Xhigh => "Extra High",
+            ReasoningEffort::Max => "Max",
+        }
+    }
+
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            ReasoningEffort::Default => "default",
+            ReasoningEffort::Minimal => "min",
+            ReasoningEffort::Low => "low",
+            ReasoningEffort::Medium => "med",
+            ReasoningEffort::High => "high",
+            ReasoningEffort::Xhigh => "xhigh",
+            ReasoningEffort::Max => "max",
+        }
+    }
+
+    pub fn is_set(&self) -> bool {
+        !matches!(self, ReasoningEffort::Default)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown reasoning effort: {0}")]
+pub struct ParseReasoningEffortError(pub String);
+
+impl std::str::FromStr for ReasoningEffort {
+    type Err = ParseReasoningEffortError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.to_ascii_lowercase().as_str() {
+            "default" => Ok(ReasoningEffort::Default),
+            "minimal" => Ok(ReasoningEffort::Minimal),
+            "low" => Ok(ReasoningEffort::Low),
+            "medium" => Ok(ReasoningEffort::Medium),
+            "high" => Ok(ReasoningEffort::High),
+            "xhigh" => Ok(ReasoningEffort::Xhigh),
+            "max" => Ok(ReasoningEffort::Max),
+            _ => Err(ParseReasoningEffortError(s.to_string())),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // ThemeColors
 // ---------------------------------------------------------------------------
@@ -82,6 +158,8 @@ pub struct ProviderConfig {
     pub default_model: Option<String>,
     #[serde(default)]
     pub models: Vec<String>,
+    #[serde(default)]
+    pub reasoning_effort: Option<ReasoningEffort>,
 }
 
 // ---------------------------------------------------------------------------
@@ -403,6 +481,8 @@ fn expand_env_vars(input: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use super::*;
 
     #[test]
@@ -434,6 +514,7 @@ providers:
     provider_type: anthropic
     api_key: "sk-ant-test"
     default_model: claude-sonnet-4-20250514
+    reasoning_effort: medium
     models:
       - claude-sonnet-4-20250514
       - claude-3-haiku-20240307
@@ -469,7 +550,12 @@ ui:
         assert_eq!(config.providers.len(), 2);
         assert_eq!(config.providers[0].name, "anthropic");
         assert_eq!(config.providers[0].api_key.as_deref(), Some("sk-ant-test"));
+        assert_eq!(
+            config.providers[0].reasoning_effort,
+            Some(ReasoningEffort::Medium)
+        );
         assert_eq!(config.providers[1].provider_type, ProviderType::Ollama);
+        assert_eq!(config.providers[1].reasoning_effort, None);
         assert_eq!(config.defaults.provider.as_deref(), Some("anthropic"));
         assert_eq!(config.tools.len(), 1);
         assert_eq!(config.tools[0].timeout, "10s");
@@ -483,6 +569,65 @@ ui:
         // Theme check
         let dark = config.themes.get("dark").expect("dark theme should exist");
         assert_eq!(dark.bg.as_deref(), Some("#1e1e2e"));
+    }
+
+    #[test]
+    fn test_reasoning_effort_round_trip() {
+        let all = [
+            ReasoningEffort::Default,
+            ReasoningEffort::Minimal,
+            ReasoningEffort::Low,
+            ReasoningEffort::Medium,
+            ReasoningEffort::High,
+            ReasoningEffort::Xhigh,
+            ReasoningEffort::Max,
+        ];
+        for effort in all {
+            assert_eq!(ReasoningEffort::from_str(effort.as_str()), Ok(effort));
+            // case-insensitive parsing
+            assert_eq!(
+                ReasoningEffort::from_str(&effort.as_str().to_uppercase()),
+                Ok(effort)
+            );
+        }
+        assert_eq!(ReasoningEffort::Minimal.short_label(), "min");
+        assert_eq!(ReasoningEffort::Medium.short_label(), "med");
+        assert_eq!(ReasoningEffort::Xhigh.short_label(), "xhigh");
+        assert_eq!(ReasoningEffort::Xhigh.full_name(), "Extra High");
+        assert_eq!(ReasoningEffort::Max.short_label(), "max");
+        assert_eq!(ReasoningEffort::Default.short_label(), "default");
+        assert!(!ReasoningEffort::Default.is_set());
+        assert!(ReasoningEffort::Low.is_set());
+        assert!(ReasoningEffort::from_str("ultra").is_err());
+    }
+
+    #[test]
+    fn test_reasoning_effort_parses_valid_values() {
+        let cases = [
+            ("default", ReasoningEffort::Default),
+            ("minimal", ReasoningEffort::Minimal),
+            ("low", ReasoningEffort::Low),
+            ("medium", ReasoningEffort::Medium),
+            ("high", ReasoningEffort::High),
+            ("xhigh", ReasoningEffort::Xhigh),
+            ("max", ReasoningEffort::Max),
+        ];
+        for (text, expected) in cases {
+            let yaml = format!(
+                "providers:\n  - name: p\n    provider_type: openai\n    api_key: k\n    reasoning_effort: {text}\n"
+            );
+            let config =
+                Config::from_yaml(&yaml).unwrap_or_else(|e| panic!("should parse {text}: {e}"));
+            assert_eq!(config.providers[0].reasoning_effort, Some(expected));
+        }
+    }
+
+    #[test]
+    fn test_reasoning_effort_rejects_unknown_value() {
+        let yaml =
+            "providers:\n  - name: p\n    provider_type: openai\n    reasoning_effort: turbo\n";
+        let err = Config::from_yaml(yaml).expect_err("unknown effort value must fail");
+        assert!(matches!(err, ConfigError::Parse(_)), "got {err:?}");
     }
 
     #[test]

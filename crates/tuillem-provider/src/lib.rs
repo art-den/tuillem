@@ -3,13 +3,14 @@ pub mod ollama;
 pub mod openai;
 
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use async_trait::async_trait;
 use futures::Stream;
 use pin_project_lite::pin_project;
 use serde::{Deserialize, Serialize};
-use tuillem_config::{ProviderConfig, ProviderType};
+use tuillem_config::{ProviderConfig, ProviderType, ReasoningEffort};
 
 // ---------------------------------------------------------------------------
 // Errors
@@ -52,6 +53,8 @@ pub struct ChatRequest {
     pub temperature: Option<f32>,
     #[serde(default)]
     pub thinking: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_effort: Option<ReasoningEffort>,
 }
 
 #[derive(Debug, Clone)]
@@ -96,21 +99,43 @@ pub trait Provider: Send + Sync {
     async fn send(&self, request: ChatRequest) -> Result<ChatResponseStream, ProviderError>;
     fn models(&self) -> Vec<ModelInfo>;
     fn name(&self) -> &str;
+
+    /// Reasoning effort levels supported for `model` (excluding `Default`).
+    async fn reasoning_efforts(&self, _model: &str) -> Vec<ReasoningEffort> {
+        static_reasoning_efforts()
+    }
+}
+
+/// Static full effort list used when capabilities cannot be discovered.
+pub fn static_reasoning_efforts() -> Vec<ReasoningEffort> {
+    vec![
+        ReasoningEffort::Minimal,
+        ReasoningEffort::Low,
+        ReasoningEffort::Medium,
+        ReasoningEffort::High,
+        ReasoningEffort::Xhigh,
+        ReasoningEffort::Max,
+    ]
 }
 
 // ---------------------------------------------------------------------------
 // Factory
 // ---------------------------------------------------------------------------
 
-pub fn create_provider(config: &ProviderConfig) -> Result<Box<dyn Provider>, ProviderError> {
+pub fn create_provider(config: &ProviderConfig) -> Result<Arc<dyn Provider>, ProviderError> {
     match config.provider_type {
         ProviderType::Anthropic => {
             let api_key = config
                 .api_key
                 .as_deref()
                 .ok_or_else(|| ProviderError::Config("Anthropic requires an api_key".into()))?;
-            Ok(Box::new(anthropic::AnthropicProvider::new(
+            let base_url = config
+                .base_url
+                .as_deref()
+                .unwrap_or("https://api.anthropic.com/v1");
+            Ok(Arc::new(anthropic::AnthropicProvider::new(
                 api_key,
+                base_url,
                 config.models.clone(),
             )))
         }
@@ -123,7 +148,7 @@ pub fn create_provider(config: &ProviderConfig) -> Result<Box<dyn Provider>, Pro
                 .base_url
                 .as_deref()
                 .unwrap_or("https://api.openai.com/v1");
-            Ok(Box::new(openai::OpenAiProvider::new(
+            Ok(Arc::new(openai::OpenAiProvider::new(
                 "openai",
                 api_key,
                 base_url,
@@ -139,7 +164,7 @@ pub fn create_provider(config: &ProviderConfig) -> Result<Box<dyn Provider>, Pro
                 .base_url
                 .as_deref()
                 .unwrap_or("https://openrouter.ai/api/v1");
-            Ok(Box::new(openai::OpenAiProvider::new(
+            Ok(Arc::new(openai::OpenAiProvider::new(
                 "openrouter",
                 api_key,
                 base_url,
@@ -151,10 +176,32 @@ pub fn create_provider(config: &ProviderConfig) -> Result<Box<dyn Provider>, Pro
                 .base_url
                 .as_deref()
                 .unwrap_or("http://localhost:11434");
-            Ok(Box::new(ollama::OllamaProvider::new(
+            Ok(Arc::new(ollama::OllamaProvider::new(
                 base_url,
                 config.models.clone(),
             )))
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_utils {
+    use tuillem_config::ReasoningEffort;
+
+    use crate::{ChatMessage, ChatRequest};
+
+    pub(crate) fn chat_request(model: &str, effort: Option<ReasoningEffort>) -> ChatRequest {
+        ChatRequest {
+            model: model.to_string(),
+            messages: vec![ChatMessage {
+                role: "user".to_string(),
+                content: "hi".to_string(),
+            }],
+            system: None,
+            max_tokens: None,
+            temperature: None,
+            thinking: false,
+            reasoning_effort: effort,
         }
     }
 }

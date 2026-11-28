@@ -2,6 +2,7 @@ mod setup;
 
 use anyhow::Result;
 use std::collections::HashMap;
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing::{debug, error, info};
 
@@ -65,7 +66,7 @@ async fn main() -> Result<()> {
     let db = tuillem_db::Db::open(&db_path)?;
 
     // 5. Initialize providers from config; log warnings for failures but don't abort
-    let mut providers: HashMap<String, Box<dyn tuillem_provider::Provider>> = HashMap::new();
+    let mut providers: HashMap<String, Arc<dyn tuillem_provider::Provider>> = HashMap::new();
     for pc in &config.providers {
         debug!(
             "Initializing provider '{}' (type={:?}, base_url={:?})",
@@ -119,8 +120,23 @@ async fn main() -> Result<()> {
     let theme = tuillem_tui::theme::Theme::from_config(&config.theme, &config.themes)
         .adapt_to_color_mode(resolved_color_mode);
 
-    // 10. Build AppState with default provider/model
-    let state = tuillem_core::AppState::new(default_provider.clone(), default_model.clone());
+    // 10. Build AppState with default provider/model, seeded with the
+    // effective reasoning effort from the initial provider's config.
+    let effort_defaults: HashMap<String, tuillem_config::ReasoningEffort> = config
+        .providers
+        .iter()
+        .map(|p| {
+            (
+                p.name.clone(),
+                p.reasoning_effort
+                    .unwrap_or(tuillem_config::ReasoningEffort::Default),
+            )
+        })
+        .collect();
+    let mut state = tuillem_core::AppState::new(default_provider.clone(), default_model.clone());
+    state.reasoning_effort = *effort_defaults
+        .get(&default_provider)
+        .unwrap_or(&tuillem_config::ReasoningEffort::Default);
 
     // 11. Create coordinator and get cancel flag before building App
     debug!(
@@ -134,6 +150,7 @@ async fn main() -> Result<()> {
         default_provider,
         default_model,
         config.defaults.system_prompt.clone(),
+        effort_defaults,
     );
     let cancel_flag = coordinator.cancel_flag();
 

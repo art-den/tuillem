@@ -21,6 +21,7 @@ shortcuts that I should probably document at some point. Primary inspiration is 
 
 - **Multi-provider support** -- Anthropic, OpenAI, OpenRouter, Ollama, LM Studio, and any OpenAI-compatible endpoint
 - **Switch models mid-conversation** -- jump between providers and models, with per-session memory of last-used model
+- **Reasoning effort control** -- `/set effort [level]` (`default`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`) with a selectable popup; supported levels are read from the provider when discoverable, per-provider default via `reasoning_effort` in config
 - **Terminal markdown rendering** -- headings, bold/italic, code blocks with syntax highlighting, tables with column reflow, lists with wrapped indentation, blockquotes
 - **SQLite storage** -- all conversations, thinking blocks, tool calls, and metadata persisted locally with FTS5 full-text search
 - **10 built-in themes** -- dark, light, Dracula, Nord, Gruvbox, Tokyo Night, Solarized (dark + light), GitHub Light, Rose Pine Dawn. Custom themes via YAML
@@ -174,6 +175,7 @@ Type in the message box:
 | `/help` | Show all commands |
 | `/new [prompt]` | New conversation, optionally with an initial message |
 | `/set think` / `/set nothink` | Toggle thinking mode |
+| `/set effort [level]` | Set reasoning effort (`default`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`); no level opens a popup |
 | `/set model <name>` | Switch model (fuzzy match) |
 | `/set provider <name>` | Switch provider |
 | `/set system <prompt>` | Set system prompt |

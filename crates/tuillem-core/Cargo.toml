@@ -22,3 +22,6 @@ tracing = { workspace = true }
 tokio-stream = "0.1"
 futures = "0.3"
 dirs = "6"
+
+[dev-dependencies]
+async-trait = "0.1"

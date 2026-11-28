@@ -1,19 +1,29 @@
+use std::str::FromStr;
+use std::time::Duration;
+
 use async_trait::async_trait;
 use reqwest::Client;
+use tuillem_config::ReasoningEffort;
 
 use crate::{
     ChatRequest, ChatResponseStream, ModelInfo, Provider, ProviderError, StreamDelta,
-    buffered_sse_stream,
+    buffered_sse_stream, static_reasoning_efforts,
 };
+
+const MODELS_TIMEOUT: Duration = Duration::from_secs(5);
+const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 pub struct AnthropicProvider {
     client: Client,
     api_key: String,
+    base_url: String,
     models: Vec<String>,
+    /// Cached `/v1/models` payload; effort capabilities are model-independent.
+    models_cache: tokio::sync::OnceCell<serde_json::Value>,
 }
 
 impl AnthropicProvider {
-    pub fn new(api_key: &str, models: Vec<String>) -> Self {
+    pub fn new(api_key: &str, base_url: &str, models: Vec<String>) -> Self {
         let models = if models.is_empty() {
             vec!["claude-sonnet-4-20250514".to_string()]
         } else {
@@ -22,8 +32,72 @@ impl AnthropicProvider {
         Self {
             client: Client::new(),
             api_key: api_key.to_string(),
+            base_url: base_url.trim_end_matches('/').to_string(),
             models,
+            models_cache: tokio::sync::OnceCell::new(),
         }
+    }
+
+    async fn fetch_models_docs(&self) -> Result<serde_json::Value, ProviderError> {
+        let url = format!("{}/models", self.base_url);
+        let fut = async {
+            let response = self
+                .client
+                .get(&url)
+                .header("x-api-key", &self.api_key)
+                .header("anthropic-version", ANTHROPIC_VERSION)
+                .send()
+                .await?;
+            if !response.status().is_success() {
+                return Err(ProviderError::Api {
+                    status: response.status().as_u16(),
+                    message: "models request failed".into(),
+                });
+            }
+            Ok(response.json::<serde_json::Value>().await?)
+        };
+        tokio::time::timeout(MODELS_TIMEOUT, fut)
+            .await
+            .map_err(|_| ProviderError::Stream("models request timed out".into()))?
+    }
+}
+
+/// Extract supported effort levels for `model` from a `/v1/models` payload.
+/// Returns `None` when the payload gives no usable information (caller falls
+/// back to the static list).
+fn parse_effort_levels(docs: &serde_json::Value, model: &str) -> Option<Vec<ReasoningEffort>> {
+    let entry = docs
+        .get("data")?
+        .as_array()?
+        .iter()
+        .find(|m| m.get("id").and_then(|v| v.as_str()) == Some(model))?;
+    let effort = entry.get("capabilities")?.get("effort")?;
+    if effort.get("supported").and_then(|v| v.as_bool()) == Some(false) {
+        return Some(Vec::new());
+    }
+    let mut levels = Vec::new();
+    if let Some(values) = effort.get("levels").and_then(|v| v.as_array()) {
+        for value in values.iter().filter_map(|v| v.as_str()) {
+            if let Ok(level) = ReasoningEffort::from_str(value)
+                && level.is_set()
+                && !levels.contains(&level)
+            {
+                levels.push(level);
+            }
+        }
+    } else {
+        for name in ["low", "medium", "high", "xhigh", "max"] {
+            if effort.get(name).and_then(|v| v.as_bool()) == Some(true)
+                && let Ok(level) = ReasoningEffort::from_str(name)
+            {
+                levels.push(level);
+            }
+        }
+    }
+    if levels.is_empty() {
+        None
+    } else {
+        Some(levels)
     }
 }
 
@@ -61,12 +135,17 @@ impl Provider for AnthropicProvider {
                 body["max_tokens"] = serde_json::json!(16000);
             }
         }
+        if let Some(effort) = request.reasoning_effort.filter(|e| e.is_set()) {
+            body["output_config"] = serde_json::json!({ "effort": effort.as_str() });
+        }
+
+        let url = format!("{}/messages", self.base_url);
 
         let response = self
             .client
-            .post("https://api.anthropic.com/v1/messages")
+            .post(&url)
             .header("x-api-key", &self.api_key)
-            .header("anthropic-version", "2023-06-01")
+            .header("anthropic-version", ANTHROPIC_VERSION)
             .header("content-type", "application/json")
             .body(serde_json::to_string(&body).map_err(|e| ProviderError::Stream(e.to_string()))?)
             .send()
@@ -101,6 +180,18 @@ impl Provider for AnthropicProvider {
 
     fn name(&self) -> &str {
         "anthropic"
+    }
+
+    async fn reasoning_efforts(&self, model: &str) -> Vec<ReasoningEffort> {
+        let docs = match self
+            .models_cache
+            .get_or_try_init(|| self.fetch_models_docs())
+            .await
+        {
+            Ok(docs) => docs,
+            Err(_) => return static_reasoning_efforts(),
+        };
+        parse_effort_levels(docs, model).unwrap_or_else(static_reasoning_efforts)
     }
 }
 
@@ -158,4 +249,153 @@ fn parse_anthropic_line(line: &str) -> Vec<StreamDelta> {
         _ => {}
     }
     deltas
+}
+
+#[cfg(test)]
+mod tests {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    use super::*;
+    use crate::test_utils::chat_request;
+
+    #[tokio::test]
+    async fn effort_sets_output_config() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("data: [DONE]\n\n"))
+            .mount(&server)
+            .await;
+        let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
+        let _stream = provider
+            .send(chat_request("claude-test", Some(ReasoningEffort::High)))
+            .await
+            .expect("send failed");
+        let received = server.received_requests().await.expect("no requests");
+        let body: serde_json::Value = serde_json::from_slice(&received[0].body).unwrap();
+        assert_eq!(body["output_config"]["effort"], "high");
+    }
+
+    #[tokio::test]
+    async fn no_effort_adds_no_keys() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("data: [DONE]\n\n"))
+            .mount(&server)
+            .await;
+        let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
+        for effort in [None, Some(ReasoningEffort::Default)] {
+            let _stream = provider
+                .send(chat_request("claude-test", effort))
+                .await
+                .expect("send failed");
+        }
+        let received = server.received_requests().await.expect("no requests");
+        for req in &received {
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap();
+            assert!(body.get("output_config").is_none());
+        }
+    }
+
+    fn models_payload(effort_caps: serde_json::Value) -> serde_json::Value {
+        serde_json::json!({
+            "data": [{ "id": "claude-test", "capabilities": { "effort": effort_caps } }]
+        })
+    }
+
+    async fn efforts_mock_server(payload: serde_json::Value) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(payload))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn reasoning_efforts_parses_level_flags() {
+        let payload = models_payload(serde_json::json!({
+            "supported": true, "low": true, "medium": true, "high": true, "max": true
+        }));
+        let server = efforts_mock_server(payload).await;
+        let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
+        assert_eq!(
+            provider.reasoning_efforts("claude-test").await,
+            vec![
+                ReasoningEffort::Low,
+                ReasoningEffort::Medium,
+                ReasoningEffort::High,
+                ReasoningEffort::Max
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn reasoning_efforts_parses_levels_array() {
+        let payload = models_payload(serde_json::json!({
+            "supported": true, "levels": ["low", "high", "max", "bogus"]
+        }));
+        let server = efforts_mock_server(payload).await;
+        let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
+        assert_eq!(
+            provider.reasoning_efforts("claude-test").await,
+            vec![
+                ReasoningEffort::Low,
+                ReasoningEffort::High,
+                ReasoningEffort::Max
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn reasoning_efforts_unsupported_returns_empty() {
+        let payload = models_payload(serde_json::json!({ "supported": false }));
+        let server = efforts_mock_server(payload).await;
+        let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
+        assert!(provider.reasoning_efforts("claude-test").await.is_empty());
+    }
+
+    #[tokio::test]
+    async fn reasoning_efforts_unknown_model_falls_back_to_static() {
+        let payload = models_payload(serde_json::json!({
+            "supported": true, "low": true
+        }));
+        let server = efforts_mock_server(payload).await;
+        let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
+        assert_eq!(
+            provider.reasoning_efforts("other-model").await,
+            static_reasoning_efforts()
+        );
+    }
+
+    #[tokio::test]
+    async fn reasoning_efforts_bad_json_falls_back_to_static() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+            .mount(&server)
+            .await;
+        let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
+        assert_eq!(
+            provider.reasoning_efforts("claude-test").await,
+            static_reasoning_efforts()
+        );
+    }
+
+    #[tokio::test]
+    async fn models_response_is_cached() {
+        let payload = models_payload(serde_json::json!({
+            "supported": true, "low": true
+        }));
+        let server = efforts_mock_server(payload).await;
+        let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
+        let _ = provider.reasoning_efforts("claude-test").await;
+        let _ = provider.reasoning_efforts("claude-test").await;
+        let received = server.received_requests().await.expect("no requests");
+        assert_eq!(received.len(), 1);
+    }
 }
