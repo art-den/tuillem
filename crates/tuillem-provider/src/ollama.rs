@@ -290,6 +290,7 @@ mod tests {
             ReasoningEffort::Low,
             ReasoningEffort::Medium,
             ReasoningEffort::Xhigh,
+            ReasoningEffort::Max,
         ] {
             let _stream = provider
                 .send(chat_request("test-model", Some(effort)))
@@ -304,7 +305,7 @@ mod tests {
                 body["think"].as_str().unwrap().to_string()
             })
             .collect();
-        assert_eq!(levels, vec!["low", "medium", "xhigh"]);
+        assert_eq!(levels, vec!["low", "medium", "xhigh", "max"]);
     }
 
     #[tokio::test]
