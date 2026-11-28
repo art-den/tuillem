@@ -120,8 +120,23 @@ async fn main() -> Result<()> {
     let theme = tuillem_tui::theme::Theme::from_config(&config.theme, &config.themes)
         .adapt_to_color_mode(resolved_color_mode);
 
-    // 10. Build AppState with default provider/model
-    let state = tuillem_core::AppState::new(default_provider.clone(), default_model.clone());
+    // 10. Build AppState with default provider/model, seeded with the
+    // effective reasoning effort from the initial provider's config.
+    let effort_defaults: HashMap<String, tuillem_config::ReasoningEffort> = config
+        .providers
+        .iter()
+        .map(|p| {
+            (
+                p.name.clone(),
+                p.reasoning_effort
+                    .unwrap_or(tuillem_config::ReasoningEffort::Default),
+            )
+        })
+        .collect();
+    let mut state = tuillem_core::AppState::new(default_provider.clone(), default_model.clone());
+    state.reasoning_effort = *effort_defaults
+        .get(&default_provider)
+        .unwrap_or(&tuillem_config::ReasoningEffort::Default);
 
     // 11. Create coordinator and get cancel flag before building App
     debug!(
@@ -135,6 +150,7 @@ async fn main() -> Result<()> {
         default_provider,
         default_model,
         config.defaults.system_prompt.clone(),
+        effort_defaults,
     );
     let cancel_flag = coordinator.cancel_flag();
 

@@ -1,3 +1,5 @@
+use tuillem_config::ReasoningEffort;
+
 #[derive(Debug, Clone)]
 pub enum Action {
     CreateSession { title: String },
@@ -11,6 +13,7 @@ pub enum Action {
     RegenerateLastResponse,
     SwitchModel { provider: String, model: String },
     SetThinking { enabled: bool },
+    SetReasoningEffort { effort: ReasoningEffort },
     Search { query: String },
     ConfirmToolCall { approved: bool },
     SaveTranscript,
@@ -71,6 +74,14 @@ pub enum Event {
     ModelSwitched {
         provider: String,
         model: String,
+    },
+    ReasoningEffortChanged {
+        effort: ReasoningEffort,
+    },
+    EffortsChanged {
+        provider: String,
+        model: String,
+        levels: Vec<ReasoningEffort>,
     },
 }
 

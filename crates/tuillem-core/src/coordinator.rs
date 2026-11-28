@@ -1,15 +1,17 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use tracing::{debug, error, info};
 
+use tuillem_config::ReasoningEffort;
 use tuillem_db::Db;
 use tuillem_db::messages::{NewBlock, NewMessage};
 use tuillem_plugin::PluginHost;
-use tuillem_provider::{ChatMessage, ChatRequest, Provider, StreamDelta};
+use tuillem_provider::{ChatMessage, ChatRequest, Provider, StreamDelta, static_reasoning_efforts};
 
 use crate::actions::{Action, BlockView, Event, MessageView, SearchResultView, SessionSummary};
 
@@ -21,9 +23,13 @@ pub struct Coordinator {
     current_model: String,
     system_prompt: Option<String>,
     thinking_enabled: bool,
+    reasoning_effort: ReasoningEffort,
+    effort_defaults: HashMap<String, ReasoningEffort>,
     active_session_id: Option<String>,
     cancel_flag: Arc<AtomicBool>,
 }
+
+const EFFORTS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl Coordinator {
     pub fn new(
@@ -33,7 +39,12 @@ impl Coordinator {
         default_provider: String,
         default_model: String,
         system_prompt: Option<String>,
+        effort_defaults: HashMap<String, ReasoningEffort>,
     ) -> Self {
+        let reasoning_effort = effort_defaults
+            .get(&default_provider)
+            .copied()
+            .unwrap_or(ReasoningEffort::Default);
         Self {
             db,
             providers,
@@ -42,6 +53,8 @@ impl Coordinator {
             current_model: default_model,
             system_prompt,
             thinking_enabled: false,
+            reasoning_effort,
+            effort_defaults,
             active_session_id: None,
             cancel_flag: Arc::new(AtomicBool::new(false)),
         }
@@ -80,6 +93,12 @@ impl Coordinator {
                 self.restore_session_model(&first.id, &event_tx);
             }
         }
+        // Seed the UI with the effort levels supported by the initial model.
+        self.spawn_efforts_lookup(
+            self.current_provider.clone(),
+            self.current_model.clone(),
+            &event_tx,
+        );
 
         while let Some(action) = action_rx.recv().await {
             debug!("Coordinator received action: {:?}", action);
@@ -188,13 +207,17 @@ impl Coordinator {
                 }
 
                 Action::SwitchModel { provider, model } => {
-                    self.current_provider = provider.clone();
-                    self.current_model = model.clone();
-                    let _ = event_tx.send(Event::ModelSwitched { provider, model });
+                    self.apply_model_switch(provider, model, &event_tx);
                 }
 
                 Action::SetThinking { enabled } => {
                     self.thinking_enabled = enabled;
+                }
+
+                Action::SetReasoningEffort { effort } => {
+                    debug!("SetReasoningEffort: {effort:?}");
+                    self.reasoning_effort = effort;
+                    let _ = event_tx.send(Event::ReasoningEffortChanged { effort });
                 }
 
                 Action::Search { query } => match self.db.search_messages(&query) {
@@ -376,7 +399,10 @@ impl Coordinator {
             max_tokens: None,
             temperature: None,
             thinking: self.thinking_enabled,
-            reasoning_effort: None,
+            reasoning_effort: self
+                .reasoning_effort
+                .is_set()
+                .then_some(self.reasoning_effort),
         })
     }
 
@@ -802,23 +828,80 @@ impl Coordinator {
             && let Some(meta) = &session.metadata
             && let Ok(v) = serde_json::from_str::<serde_json::Value>(meta)
         {
+            let mut provider = self.current_provider.clone();
             if let Some(p) = v["provider"].as_str()
                 && self.providers.contains_key(p)
             {
-                self.current_provider = p.to_string();
+                provider = p.to_string();
             }
+            let mut model = self.current_model.clone();
             if let Some(m) = v["model"].as_str() {
-                self.current_model = m.to_string();
+                model = m.to_string();
             }
-            debug!(
-                "Restored session model: {}:{}",
-                self.current_provider, self.current_model
-            );
-            let _ = event_tx.send(Event::ModelSwitched {
-                provider: self.current_provider.clone(),
-                model: self.current_model.clone(),
+            debug!("Restored session model: {provider}:{model}");
+            self.apply_model_switch(provider, model, event_tx);
+        }
+    }
+
+    /// Single mutation point for provider/model changes (SwitchModel action,
+    /// session restore). Resets effort to the new provider's config default on
+    /// provider change and re-queries the supported effort levels.
+    fn apply_model_switch(
+        &mut self,
+        provider: String,
+        model: String,
+        event_tx: &mpsc::UnboundedSender<Event>,
+    ) {
+        let provider_changed = provider != self.current_provider;
+        self.current_provider = provider.clone();
+        self.current_model = model.clone();
+        if provider_changed {
+            self.reasoning_effort = self
+                .effort_defaults
+                .get(&provider)
+                .copied()
+                .unwrap_or(ReasoningEffort::Default);
+            let _ = event_tx.send(Event::ReasoningEffortChanged {
+                effort: self.reasoning_effort,
             });
         }
+        let _ = event_tx.send(Event::ModelSwitched { provider, model });
+        // Keep the current provider/model's effort state alive across the switch.
+        self.spawn_efforts_lookup(
+            self.current_provider.clone(),
+            self.current_model.clone(),
+            event_tx,
+        );
+    }
+
+    fn spawn_efforts_lookup(
+        &self,
+        provider: String,
+        model: String,
+        event_tx: &mpsc::UnboundedSender<Event>,
+    ) {
+        let Some(provider_impl) = self.providers.get(&provider).cloned() else {
+            debug!("No provider '{provider}' for effort lookup");
+            return;
+        };
+        let event_tx = event_tx.clone();
+        tokio::spawn(async move {
+            let levels = match tokio::time::timeout(
+                EFFORTS_LOOKUP_TIMEOUT,
+                provider_impl.reasoning_efforts(&model),
+            )
+            .await
+            {
+                Ok(levels) => levels,
+                Err(_) => static_reasoning_efforts(),
+            };
+            debug!("Effort levels for {provider}/{model}: {:?}", levels);
+            let _ = event_tx.send(Event::EffortsChanged {
+                provider,
+                model,
+                levels,
+            });
+        });
     }
 
     fn send_messages_loaded(&self, session_id: &str, event_tx: &mpsc::UnboundedSender<Event>) {
