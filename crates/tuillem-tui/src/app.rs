@@ -267,13 +267,18 @@ impl App {
             self.render_stats_bar(frame, v_chunks[1]);
         }
 
+        let thinking_label = if self.config_show_thinking {
+            self.state.reasoning_effort.short_label()
+        } else {
+            "none"
+        };
         self.input.render(
             frame,
             self.input_area,
             &self.state.current_model,
             self.state.is_streaming,
             &self.theme,
-            self.state.reasoning_effort.short_label(),
+            thinking_label,
         );
 
         // Draw overlay on top if active
@@ -599,18 +604,7 @@ impl App {
                     return;
                 }
                 KeyCode::Char('t') => {
-                    self.config_show_thinking = !self.config_show_thinking;
-                    let _ = self.action_tx.send(Action::SetThinking {
-                        enabled: self.config_show_thinking,
-                    });
-                    self.conversation.clear_render_cache();
-                    let label = if self.config_show_thinking {
-                        "Thinking enabled"
-                    } else {
-                        "Thinking disabled"
-                    };
-                    self.state.status_message =
-                        Some((label.to_string(), std::time::Instant::now()));
+                    self.toggle_global_thinking();
                     return;
                 }
                 KeyCode::Char('s') => {
@@ -1057,10 +1051,7 @@ impl App {
                 self.open_external_editor();
             }
             ControlAction::ToggleThinking => {
-                if !self.state.messages.is_empty() {
-                    let idx = self.state.messages.len() - 1;
-                    self.conversation.toggle_thinking(idx);
-                }
+                self.toggle_global_thinking();
             }
         }
     }
@@ -1437,6 +1428,21 @@ impl App {
             selected,
             kind: PopupKind::Effort,
         });
+    }
+
+    /// Toggle thinking mode globally and notify the coordinator.
+    fn toggle_global_thinking(&mut self) {
+        self.config_show_thinking = !self.config_show_thinking;
+        let _ = self.action_tx.send(Action::SetThinking {
+            enabled: self.config_show_thinking,
+        });
+        self.conversation.clear_render_cache();
+        let label = if self.config_show_thinking {
+            "Thinking enabled"
+        } else {
+            "Thinking disabled"
+        };
+        self.state.status_message = Some((label.to_string(), std::time::Instant::now()));
     }
 
     fn open_provider_popup(&mut self) {
@@ -1972,6 +1978,10 @@ impl App {
 
         // UI settings
         self.config_show_thinking = config.ui.show_thinking;
+        // Keep the coordinator in sync when show_thinking is reloaded from disk.
+        let _ = self.action_tx.send(Action::SetThinking {
+            enabled: self.config_show_thinking,
+        });
         self.config_show_token_usage = config.ui.show_token_usage;
         self.config_mouse = config.ui.mouse;
         self.show_stats = config.ui.show_stats;

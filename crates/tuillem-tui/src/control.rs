@@ -54,7 +54,7 @@ impl ControlAction {
             ControlAction::RegenerateResponse => "Ctrl+R",
             ControlAction::SaveTranscript => "",
             ControlAction::OpenInEditor => "Ctrl+E",
-            ControlAction::ToggleThinking => "",
+            ControlAction::ToggleThinking => "Ctrl+T",
         }
     }
 }
