@@ -15,7 +15,7 @@ use crate::actions::{Action, BlockView, Event, MessageView, SearchResultView, Se
 
 pub struct Coordinator {
     db: Db,
-    providers: HashMap<String, Box<dyn Provider>>,
+    providers: HashMap<String, Arc<dyn Provider>>,
     plugin_host: PluginHost,
     current_provider: String,
     current_model: String,
@@ -28,7 +28,7 @@ pub struct Coordinator {
 impl Coordinator {
     pub fn new(
         db: Db,
-        providers: HashMap<String, Box<dyn Provider>>,
+        providers: HashMap<String, Arc<dyn Provider>>,
         plugin_host: PluginHost,
         default_provider: String,
         default_model: String,
@@ -376,6 +376,7 @@ impl Coordinator {
             max_tokens: None,
             temperature: None,
             thinking: self.thinking_enabled,
+            reasoning_effort: None,
         })
     }
 
@@ -644,6 +645,7 @@ impl Coordinator {
             max_tokens: Some(50),
             temperature: Some(0.3),
             thinking: false,
+            reasoning_effort: None,
         };
 
         debug!("Auto-renaming session, requesting title from model");

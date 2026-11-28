@@ -2,6 +2,7 @@ mod setup;
 
 use anyhow::Result;
 use std::collections::HashMap;
+use std::sync::Arc;
 use tokio::sync::mpsc;
 use tracing::{debug, error, info};
 
@@ -65,7 +66,7 @@ async fn main() -> Result<()> {
     let db = tuillem_db::Db::open(&db_path)?;
 
     // 5. Initialize providers from config; log warnings for failures but don't abort
-    let mut providers: HashMap<String, Box<dyn tuillem_provider::Provider>> = HashMap::new();
+    let mut providers: HashMap<String, Arc<dyn tuillem_provider::Provider>> = HashMap::new();
     for pc in &config.providers {
         debug!(
             "Initializing provider '{}' (type={:?}, base_url={:?})",
