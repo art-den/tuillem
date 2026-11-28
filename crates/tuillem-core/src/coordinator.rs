@@ -29,7 +29,10 @@ pub struct Coordinator {
     cancel_flag: Arc<AtomicBool>,
 }
 
-const EFFORTS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(5);
+/// Outer safety net for capability lookups. Provider impls apply their own
+/// ~5 s timeouts, so their provider-specific fallback wins; this only guards
+/// against a provider that hangs.
+const EFFORTS_LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl Coordinator {
     pub fn new(
@@ -72,6 +75,7 @@ impl Coordinator {
     ) {
         info!("Coordinator run() started, waiting for actions...");
         // On startup, load sessions and select the most recent one
+        let mut seeded = false;
         if let Ok(sessions_with_preview) = self.db.list_sessions_with_preview() {
             debug!(
                 "Loaded {} existing sessions from DB",
@@ -90,15 +94,18 @@ impl Coordinator {
                     id: first.id.clone(),
                 });
                 self.send_messages_loaded(&first.id, &event_tx);
-                self.restore_session_model(&first.id, &event_tx);
+                seeded = self.restore_session_model(&first.id, &event_tx);
             }
         }
-        // Seed the UI with the effort levels supported by the initial model.
-        self.spawn_efforts_lookup(
-            self.current_provider.clone(),
-            self.current_model.clone(),
-            &event_tx,
-        );
+        // Seed the UI with the effort levels of the initial model
+        // (the restore above already spawned a lookup if it applied).
+        if !seeded {
+            self.spawn_efforts_lookup(
+                self.current_provider.clone(),
+                self.current_model.clone(),
+                &event_tx,
+            );
+        }
 
         while let Some(action) = action_rx.recv().await {
             debug!("Coordinator received action: {:?}", action);
@@ -823,7 +830,12 @@ impl Coordinator {
         }
     }
 
-    fn restore_session_model(&mut self, session_id: &str, event_tx: &mpsc::UnboundedSender<Event>) {
+    /// Returns whether a model switch (and capability lookup) was applied.
+    fn restore_session_model(
+        &mut self,
+        session_id: &str,
+        event_tx: &mpsc::UnboundedSender<Event>,
+    ) -> bool {
         if let Ok(session) = self.db.get_session(session_id)
             && let Some(meta) = &session.metadata
             && let Ok(v) = serde_json::from_str::<serde_json::Value>(meta)
@@ -840,7 +852,9 @@ impl Coordinator {
             }
             debug!("Restored session model: {provider}:{model}");
             self.apply_model_switch(provider, model, event_tx);
+            return true;
         }
+        false
     }
 
     /// Single mutation point for provider/model changes (SwitchModel action,
@@ -988,5 +1002,281 @@ fn message_to_view(m: &tuillem_db::messages::Message) -> MessageView {
             .collect(),
         token_usage_in: m.token_usage_in,
         token_usage_out: m.token_usage_out,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use tuillem_config::ReasoningEffort;
+    use tuillem_db::Db;
+    use tuillem_plugin::PluginHost;
+    use tuillem_provider::{ChatResponseStream, ModelInfo, Provider, ProviderError};
+
+    use super::*;
+
+    /// Provider that records incoming requests and returns an empty stream.
+    struct RecordingProvider {
+        name: &'static str,
+        requests: Arc<Mutex<Vec<ChatRequest>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for RecordingProvider {
+        async fn send(&self, request: ChatRequest) -> Result<ChatResponseStream, ProviderError> {
+            self.requests.lock().unwrap().push(request);
+            let empty = futures::stream::empty::<Result<StreamDelta, ProviderError>>();
+            Ok(Box::pin(empty) as ChatResponseStream)
+        }
+
+        fn models(&self) -> Vec<ModelInfo> {
+            Vec::new()
+        }
+
+        fn name(&self) -> &str {
+            self.name
+        }
+    }
+
+    fn setup(
+        provider_names: &[&'static str],
+        defaults: &[(&str, ReasoningEffort)],
+    ) -> (Coordinator, Vec<Arc<Mutex<Vec<ChatRequest>>>>) {
+        let mut providers: HashMap<String, Arc<dyn Provider>> = HashMap::new();
+        let mut recorders = Vec::new();
+        for name in provider_names {
+            let rec = Arc::new(Mutex::new(Vec::new()));
+            providers.insert(
+                (*name).to_string(),
+                Arc::new(RecordingProvider {
+                    name,
+                    requests: rec.clone(),
+                }) as Arc<dyn Provider>,
+            );
+            recorders.push(rec);
+        }
+        let effort_defaults = defaults
+            .iter()
+            .map(|(k, v)| (k.to_string(), *v))
+            .collect::<HashMap<_, _>>();
+        let db = Db::open_in_memory().expect("in-memory db");
+        let coordinator = Coordinator::new(
+            db,
+            providers,
+            PluginHost::new(Vec::new()),
+            provider_names[0].to_string(),
+            "m1".to_string(),
+            None,
+            effort_defaults,
+        );
+        (coordinator, recorders)
+    }
+
+    fn spawn_coordinator(
+        coordinator: Coordinator,
+        action_rx: mpsc::UnboundedReceiver<Action>,
+        event_tx: mpsc::UnboundedSender<Event>,
+    ) {
+        // Mirrors production wiring: Coordinator is !Send (rusqlite), so it
+        // runs on a dedicated thread with a private current-thread runtime.
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build()
+                .expect("coordinator runtime");
+            rt.block_on(coordinator.run(action_rx, event_tx));
+        });
+    }
+
+    /// Runs the coordinator until `pred` matches an event (other events dropped).
+    async fn next_event_matching(
+        rx: &mut mpsc::UnboundedReceiver<Event>,
+        pred: impl Fn(&Event) -> bool,
+    ) -> Event {
+        loop {
+            let ev = tokio::time::timeout(Duration::from_secs(5), rx.recv())
+                .await
+                .expect("timed out waiting for event")
+                .expect("event channel closed");
+            if pred(&ev) {
+                return ev;
+            }
+        }
+    }
+
+    /// Waits for a recorded request whose user message has the given content
+    /// (other requests, e.g. auto-rename summaries, are ignored).
+    async fn request_with_content(
+        rec: &Arc<Mutex<Vec<ChatRequest>>>,
+        content: &str,
+    ) -> ChatRequest {
+        for _ in 0..100 {
+            let found = rec
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|r| r.messages.iter().any(|m| m.content == content))
+                .cloned();
+            if let Some(req) = found {
+                return req;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("provider received no request with content {content:?}");
+    }
+
+    #[tokio::test]
+    async fn set_reasoning_effort_updates_state_and_emits_event() {
+        let (coordinator, _) = setup(&["p1"], &[]);
+        let (action_tx, action_rx) = mpsc::unbounded_channel();
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        spawn_coordinator(coordinator, action_rx, event_tx);
+
+        action_tx
+            .send(Action::SetReasoningEffort {
+                effort: ReasoningEffort::High,
+            })
+            .unwrap();
+        let ev = next_event_matching(&mut event_rx, |e| {
+            matches!(e, Event::ReasoningEffortChanged { .. })
+        })
+        .await;
+        assert!(matches!(
+            ev,
+            Event::ReasoningEffortChanged {
+                effort: ReasoningEffort::High
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn provider_switch_resets_effort_to_new_default() {
+        let (coordinator, _) = setup(&["p1", "p2"], &[("p2", ReasoningEffort::High)]);
+        let (action_tx, action_rx) = mpsc::unbounded_channel();
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        spawn_coordinator(coordinator, action_rx, event_tx);
+
+        action_tx
+            .send(Action::SetReasoningEffort {
+                effort: ReasoningEffort::Low,
+            })
+            .unwrap();
+        next_event_matching(&mut event_rx, |e| {
+            matches!(
+                e,
+                Event::ReasoningEffortChanged {
+                    effort: ReasoningEffort::Low
+                }
+            )
+        })
+        .await;
+
+        action_tx
+            .send(Action::SwitchModel {
+                provider: "p2".to_string(),
+                model: "m2".to_string(),
+            })
+            .unwrap();
+        let ev = next_event_matching(&mut event_rx, |e| {
+            matches!(e, Event::ReasoningEffortChanged { .. })
+        })
+        .await;
+        assert!(matches!(
+            ev,
+            Event::ReasoningEffortChanged {
+                effort: ReasoningEffort::High
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn provider_switch_same_provider_keeps_effort() {
+        let (coordinator, _) = setup(&["p1"], &[("p1", ReasoningEffort::Medium)]);
+        let (action_tx, action_rx) = mpsc::unbounded_channel();
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        spawn_coordinator(coordinator, action_rx, event_tx);
+
+        action_tx
+            .send(Action::SwitchModel {
+                provider: "p1".to_string(),
+                model: "other".to_string(),
+            })
+            .unwrap();
+        // ModelSwitched arrives with no ReasoningEffortChanged in between.
+        let ev = next_event_matching(&mut event_rx, |e| {
+            matches!(
+                e,
+                Event::ModelSwitched { .. } | Event::ReasoningEffortChanged { .. }
+            )
+        })
+        .await;
+        assert!(matches!(ev, Event::ModelSwitched { .. }));
+    }
+
+    #[tokio::test]
+    async fn request_carries_config_default_effort() {
+        let (coordinator, recorders) = setup(&["p1"], &[("p1", ReasoningEffort::Medium)]);
+        let (action_tx, action_rx) = mpsc::unbounded_channel();
+        let (event_tx, _event_rx) = mpsc::unbounded_channel();
+        spawn_coordinator(coordinator, action_rx, event_tx);
+
+        action_tx
+            .send(Action::SendMessage {
+                content: "hello".to_string(),
+            })
+            .unwrap();
+        let req = request_with_content(&recorders[0], "hello").await;
+        assert_eq!(req.reasoning_effort, Some(ReasoningEffort::Medium));
+        assert_eq!(req.model, "m1");
+    }
+
+    #[tokio::test]
+    async fn default_effort_sends_no_effort_key() {
+        let (coordinator, recorders) = setup(&["p1"], &[]);
+        let (action_tx, action_rx) = mpsc::unbounded_channel();
+        let (event_tx, _event_rx) = mpsc::unbounded_channel();
+        spawn_coordinator(coordinator, action_rx, event_tx);
+
+        action_tx
+            .send(Action::SendMessage {
+                content: "hello".to_string(),
+            })
+            .unwrap();
+        let req = request_with_content(&recorders[0], "hello").await;
+        assert_eq!(req.reasoning_effort, None);
+    }
+
+    #[tokio::test]
+    async fn startup_seeds_efforts_for_initial_model() {
+        let (coordinator, _) = setup(&["p1"], &[]);
+        let (_action_tx, action_rx) = mpsc::unbounded_channel();
+        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
+        spawn_coordinator(coordinator, action_rx, event_tx);
+
+        let ev =
+            next_event_matching(&mut event_rx, |e| matches!(e, Event::EffortsChanged { .. })).await;
+        match ev {
+            Event::EffortsChanged {
+                provider,
+                model,
+                levels,
+            } => {
+                assert_eq!(provider, "p1");
+                assert_eq!(model, "m1");
+                // RecordingProvider uses the trait default: the static list.
+                assert_eq!(
+                    levels,
+                    vec![
+                        ReasoningEffort::Minimal,
+                        ReasoningEffort::Low,
+                        ReasoningEffort::Medium,
+                        ReasoningEffort::High,
+                        ReasoningEffort::Xhigh,
+                    ]
+                );
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
     }
 }

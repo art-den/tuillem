@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::str::FromStr;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -12,10 +14,21 @@ use crate::{
 
 const SHOW_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How a model accepts the `think` request field, learned from `/api/show`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ThinkMode {
+    /// Accepts only booleans; any effort level is sent as `think: true`.
+    BoolOnly,
+    /// Accepts model-defined level strings (`"low"`, `"medium"`, ...).
+    StringLevels,
+}
+
 pub struct OllamaProvider {
     client: Client,
     base_url: String,
     models: Vec<String>,
+    /// Per-model `think` capability learned by `reasoning_efforts` lookups.
+    think_modes: Mutex<HashMap<String, ThinkMode>>,
 }
 
 impl OllamaProvider {
@@ -24,7 +37,16 @@ impl OllamaProvider {
             client: Client::new(),
             base_url: base_url.trim_end_matches('/').to_string(),
             models,
+            think_modes: Mutex::new(HashMap::new()),
         }
+    }
+
+    fn think_mode(&self, model: &str) -> Option<ThinkMode> {
+        self.think_modes
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(model)
+            .copied()
     }
 }
 
@@ -58,7 +80,11 @@ impl Provider for OllamaProvider {
             body["options"] = serde_json::json!({ "temperature": temp });
         }
         if let Some(effort) = request.reasoning_effort.filter(|e| e.is_set()) {
-            body["think"] = serde_json::json!(effort.as_str());
+            if self.think_mode(&request.model) == Some(ThinkMode::BoolOnly) {
+                body["think"] = serde_json::json!(true);
+            } else {
+                body["think"] = serde_json::json!(effort.as_str());
+            }
         }
 
         let url = format!("{}/api/chat", self.base_url);
@@ -122,22 +148,34 @@ impl Provider for OllamaProvider {
             Ok::<serde_json::Value, ProviderError>(response.json().await?)
         };
         match tokio::time::timeout(SHOW_TIMEOUT, fut).await {
-            Ok(Ok(docs)) => parse_thinking_values(&docs),
+            Ok(Ok(docs)) => {
+                let (levels, mode) = parse_thinking_capability(&docs);
+                if let Some(mode) = mode {
+                    self.think_modes
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(model.to_string(), mode);
+                }
+                levels
+            }
             _ => Vec::new(),
         }
     }
 }
 
-/// Map `/api/show` `thinking.values` to effort levels: named strings map to
-/// enum levels; boolean-only values mean on/off thinking (`[Low]` stands for
-/// "thinking enabled"); missing capability yields an empty list.
-fn parse_thinking_values(docs: &serde_json::Value) -> Vec<ReasoningEffort> {
+/// Map `/api/show` `thinking.values` to (effort levels, `think` send mode):
+/// named strings map to enum levels; boolean-only values mean on/off thinking
+/// (offered as `[Low]`, sent as `think: true`); missing capability yields
+/// `(empty, None)` and an unknown send mode.
+fn parse_thinking_capability(
+    docs: &serde_json::Value,
+) -> (Vec<ReasoningEffort>, Option<ThinkMode>) {
     let Some(values) = docs
         .get("thinking")
         .and_then(|t| t.get("values"))
         .and_then(|v| v.as_array())
     else {
-        return Vec::new();
+        return (Vec::new(), None);
     };
     let mut levels: Vec<ReasoningEffort> = Vec::new();
     let mut bool_only = false;
@@ -155,10 +193,13 @@ fn parse_thinking_values(docs: &serde_json::Value) -> Vec<ReasoningEffort> {
             _ => {}
         }
     }
-    if levels.is_empty() && bool_only {
-        levels.push(ReasoningEffort::Low);
+    if !levels.is_empty() {
+        (levels, Some(ThinkMode::StringLevels))
+    } else if bool_only {
+        (vec![ReasoningEffort::Low], Some(ThinkMode::BoolOnly))
+    } else {
+        (Vec::new(), None)
     }
-    levels
 }
 
 fn parse_ollama_line(line: &str) -> Vec<StreamDelta> {
@@ -234,22 +275,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::ChatMessage;
-
-    fn chat_request(effort: Option<ReasoningEffort>) -> ChatRequest {
-        ChatRequest {
-            model: "test-model".to_string(),
-            messages: vec![ChatMessage {
-                role: "user".to_string(),
-                content: "hi".to_string(),
-            }],
-            system: None,
-            max_tokens: None,
-            temperature: None,
-            thinking: false,
-            reasoning_effort: effort,
-        }
-    }
+    use crate::test_utils::chat_request;
 
     #[tokio::test]
     async fn effort_sets_think_string() {
@@ -266,7 +292,7 @@ mod tests {
             ReasoningEffort::Xhigh,
         ] {
             let _stream = provider
-                .send(chat_request(Some(effort)))
+                .send(chat_request("test-model", Some(effort)))
                 .await
                 .expect("send failed");
         }
@@ -292,7 +318,7 @@ mod tests {
         let provider = OllamaProvider::new(&server.uri(), vec![]);
         for effort in [None, Some(ReasoningEffort::Default)] {
             let _stream = provider
-                .send(chat_request(effort))
+                .send(chat_request("test-model", effort))
                 .await
                 .expect("send failed");
         }
@@ -337,6 +363,77 @@ mod tests {
             provider.reasoning_efforts("test-model").await,
             vec![ReasoningEffort::Low]
         );
+    }
+
+    async fn chat_body_for(server: &MockServer) -> serde_json::Value {
+        let received = server.received_requests().await.expect("no requests");
+        let req = received
+            .iter()
+            .find(|r| r.url.path() == "/api/chat")
+            .expect("chat request should be recorded");
+        serde_json::from_slice(&req.body).unwrap()
+    }
+
+    async fn thinking_and_chat_mock_server(thinking: serde_json::Value) -> MockServer {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/show"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "thinking": thinking })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/chat"))
+            .respond_with(ResponseTemplate::new(200).set_body_string(""))
+            .mount(&server)
+            .await;
+        server
+    }
+
+    #[tokio::test]
+    async fn bool_only_model_sends_think_true() {
+        let server =
+            thinking_and_chat_mock_server(serde_json::json!({ "values": [true, false] })).await;
+        let provider = OllamaProvider::new(&server.uri(), vec![]);
+        // Learn the capability first (coordinator does this on model switch).
+        provider.reasoning_efforts("test-model").await;
+        let _stream = provider
+            .send(chat_request("test-model", Some(ReasoningEffort::Medium)))
+            .await
+            .expect("send failed");
+        assert_eq!(
+            chat_body_for(&server).await["think"],
+            serde_json::json!(true)
+        );
+    }
+
+    #[tokio::test]
+    async fn string_levels_model_sends_think_string_even_after_lookup() {
+        let server = thinking_and_chat_mock_server(serde_json::json!({
+            "values": ["low", "medium", "high"]
+        }))
+        .await;
+        let provider = OllamaProvider::new(&server.uri(), vec![]);
+        provider.reasoning_efforts("test-model").await;
+        let _stream = provider
+            .send(chat_request("test-model", Some(ReasoningEffort::High)))
+            .await
+            .expect("send failed");
+        assert_eq!(chat_body_for(&server).await["think"], "high");
+    }
+
+    #[tokio::test]
+    async fn unknown_model_sends_think_string_without_lookup() {
+        let server = thinking_and_chat_mock_server(serde_json::json!({ "values": [true] })).await;
+        let provider = OllamaProvider::new(&server.uri(), vec![]);
+        // No reasoning_efforts() call: capability unknown, fall back to string.
+        let _stream = provider
+            .send(chat_request("test-model", Some(ReasoningEffort::Low)))
+            .await
+            .expect("send failed");
+        assert_eq!(chat_body_for(&server).await["think"], "low");
     }
 
     #[tokio::test]

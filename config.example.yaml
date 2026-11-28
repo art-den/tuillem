@@ -50,6 +50,7 @@ providers:
     api_key: "${ANTHROPIC_API_KEY}"  # or paste your key directly
     default_model: claude-sonnet-4-20250514
     # reasoning_effort: default
+    # base_url must include the /v1 suffix (default: https://api.anthropic.com/v1)
     models:
       - claude-sonnet-4-20250514
       - claude-3-haiku-20240307

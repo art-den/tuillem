@@ -175,22 +175,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::ChatMessage;
-
-    fn chat_request(effort: Option<ReasoningEffort>) -> ChatRequest {
-        ChatRequest {
-            model: "test-model".to_string(),
-            messages: vec![ChatMessage {
-                role: "user".to_string(),
-                content: "hi".to_string(),
-            }],
-            system: None,
-            max_tokens: None,
-            temperature: None,
-            thinking: false,
-            reasoning_effort: effort,
-        }
-    }
+    use crate::test_utils::chat_request;
 
     async fn mock_chat_server() -> MockServer {
         let server = MockServer::start().await;
@@ -206,7 +191,7 @@ mod tests {
         let server = mock_chat_server().await;
         let provider = OpenAiProvider::new(provider_name, "k", &server.uri(), vec![]);
         let _stream = provider
-            .send(chat_request(effort))
+            .send(chat_request("test-model", effort))
             .await
             .expect("send failed");
         let received = server.received_requests().await.expect("no requests");

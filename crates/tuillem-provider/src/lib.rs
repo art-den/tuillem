@@ -183,6 +183,28 @@ pub fn create_provider(config: &ProviderConfig) -> Result<Arc<dyn Provider>, Pro
     }
 }
 
+#[cfg(test)]
+pub(crate) mod test_utils {
+    use tuillem_config::ReasoningEffort;
+
+    use crate::{ChatMessage, ChatRequest};
+
+    pub(crate) fn chat_request(model: &str, effort: Option<ReasoningEffort>) -> ChatRequest {
+        ChatRequest {
+            model: model.to_string(),
+            messages: vec![ChatMessage {
+                role: "user".to_string(),
+                content: "hi".to_string(),
+            }],
+            system: None,
+            max_tokens: None,
+            temperature: None,
+            thinking: false,
+            reasoning_effort: effort,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Buffered SSE stream helper
 // ---------------------------------------------------------------------------

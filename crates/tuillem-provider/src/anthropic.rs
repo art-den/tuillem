@@ -11,6 +11,7 @@ use crate::{
 };
 
 const MODELS_TIMEOUT: Duration = Duration::from_secs(5);
+const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 pub struct AnthropicProvider {
     client: Client,
@@ -44,7 +45,7 @@ impl AnthropicProvider {
                 .client
                 .get(&url)
                 .header("x-api-key", &self.api_key)
-                .header("anthropic-version", "2023-06-01")
+                .header("anthropic-version", ANTHROPIC_VERSION)
                 .send()
                 .await?;
             if !response.status().is_success() {
@@ -144,7 +145,7 @@ impl Provider for AnthropicProvider {
             .client
             .post(&url)
             .header("x-api-key", &self.api_key)
-            .header("anthropic-version", "2023-06-01")
+            .header("anthropic-version", ANTHROPIC_VERSION)
             .header("content-type", "application/json")
             .body(serde_json::to_string(&body).map_err(|e| ProviderError::Stream(e.to_string()))?)
             .send()
@@ -256,22 +257,7 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
-    use crate::ChatMessage;
-
-    fn chat_request(effort: Option<ReasoningEffort>) -> ChatRequest {
-        ChatRequest {
-            model: "claude-test".to_string(),
-            messages: vec![ChatMessage {
-                role: "user".to_string(),
-                content: "hi".to_string(),
-            }],
-            system: None,
-            max_tokens: None,
-            temperature: None,
-            thinking: false,
-            reasoning_effort: effort,
-        }
-    }
+    use crate::test_utils::chat_request;
 
     #[tokio::test]
     async fn effort_sets_output_config() {
@@ -283,7 +269,7 @@ mod tests {
             .await;
         let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
         let _stream = provider
-            .send(chat_request(Some(ReasoningEffort::High)))
+            .send(chat_request("claude-test", Some(ReasoningEffort::High)))
             .await
             .expect("send failed");
         let received = server.received_requests().await.expect("no requests");
@@ -302,7 +288,7 @@ mod tests {
         let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
         for effort in [None, Some(ReasoningEffort::Default)] {
             let _stream = provider
-                .send(chat_request(effort))
+                .send(chat_request("claude-test", effort))
                 .await
                 .expect("send failed");
         }
