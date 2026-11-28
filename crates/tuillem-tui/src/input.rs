@@ -43,22 +43,20 @@ impl Input {
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
+                format!(" {current_model} "),
+                Style::default().fg(theme.thinking_fg),
+            ),
+            Span::styled(
                 format!(" effort:{effort_label} "),
                 Style::default().fg(theme.thinking_fg),
             ),
             Span::styled(status, Style::default().fg(theme.warning)),
         ]);
 
-        let bottom_line = Line::from(vec![
-            Span::styled(
-                format!(" {} ", current_model),
-                Style::default().fg(theme.thinking_fg),
-            ),
-            Span::styled(
-                " Enter:send | Alt-Ent:newline | C-x:editor | C-k:commands | C-h:help ",
-                Style::default().fg(theme.thinking_fg),
-            ),
-        ]);
+        let bottom_line = Line::from(Span::styled(
+            " Enter:send | Alt-Ent:newline | C-x:editor | C-k:commands | C-h:help ",
+            Style::default().fg(theme.thinking_fg),
+        ));
 
         let block = Block::default()
             .borders(Borders::ALL)
