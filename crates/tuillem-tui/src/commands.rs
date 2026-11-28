@@ -236,7 +236,7 @@ fn parse_set_command(args: &str, ctx: &CommandContext) -> CommandResult {
                     r
                 }
                 Err(_) => CommandResult::err(format!(
-                    "Unknown effort '{}'. Levels: default, minimal, low, medium, high, xhigh",
+                    "Unknown effort '{}'. Levels: default, minimal, low, medium, high, xhigh, max",
                     sub_args
                 )),
             }

@@ -43,7 +43,7 @@
 # Providers
 # ---------------------------------------------------------------------------
 # Default reasoning effort level per provider:
-# default (not set), minimal, low, medium, high, xhigh
+# default (not set), minimal, low, medium, high, xhigh, max
 providers:
   - name: anthropic
     provider_type: anthropic

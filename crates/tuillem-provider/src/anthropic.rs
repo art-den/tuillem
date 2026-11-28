@@ -86,7 +86,7 @@ fn parse_effort_levels(docs: &serde_json::Value, model: &str) -> Option<Vec<Reas
             }
         }
     } else {
-        for name in ["low", "medium", "high", "xhigh"] {
+        for name in ["low", "medium", "high", "xhigh", "max"] {
             if effort.get(name).and_then(|v| v.as_bool()) == Some(true)
                 && let Ok(level) = ReasoningEffort::from_str(name)
             {
@@ -327,7 +327,8 @@ mod tests {
             vec![
                 ReasoningEffort::Low,
                 ReasoningEffort::Medium,
-                ReasoningEffort::High
+                ReasoningEffort::High,
+                ReasoningEffort::Max
             ]
         );
     }
@@ -341,7 +342,11 @@ mod tests {
         let provider = AnthropicProvider::new("k", &server.uri(), vec![]);
         assert_eq!(
             provider.reasoning_efforts("claude-test").await,
-            vec![ReasoningEffort::Low, ReasoningEffort::High]
+            vec![
+                ReasoningEffort::Low,
+                ReasoningEffort::High,
+                ReasoningEffort::Max
+            ]
         );
     }
 

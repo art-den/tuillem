@@ -274,6 +274,7 @@ mod tests {
                 ReasoningEffort::Medium,
                 ReasoningEffort::High,
                 ReasoningEffort::Xhigh,
+                ReasoningEffort::Max,
             ]
         );
     }
@@ -311,13 +312,13 @@ mod tests {
             model: "llama3".into(),
             levels: vec![ReasoningEffort::High],
         });
-        assert_eq!(state.available_efforts.len(), 5);
+        assert_eq!(state.available_efforts, static_reasoning_efforts());
         // Wrong provider is dropped too.
         state.apply_event(&Event::EffortsChanged {
             provider: "other".into(),
             model: "mistral".into(),
             levels: vec![ReasoningEffort::High],
         });
-        assert_eq!(state.available_efforts.len(), 5);
+        assert_eq!(state.available_efforts, static_reasoning_efforts());
     }
 }

@@ -1273,6 +1273,7 @@ mod tests {
                         ReasoningEffort::Medium,
                         ReasoningEffort::High,
                         ReasoningEffort::Xhigh,
+                        ReasoningEffort::Max,
                     ]
                 );
             }

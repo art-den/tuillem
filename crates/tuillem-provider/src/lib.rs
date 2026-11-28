@@ -114,6 +114,7 @@ pub fn static_reasoning_efforts() -> Vec<ReasoningEffort> {
         ReasoningEffort::Medium,
         ReasoningEffort::High,
         ReasoningEffort::Xhigh,
+        ReasoningEffort::Max,
     ]
 }
 

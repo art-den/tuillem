@@ -52,6 +52,7 @@ pub enum ReasoningEffort {
     Medium,
     High,
     Xhigh,
+    Max,
 }
 
 impl ReasoningEffort {
@@ -63,6 +64,7 @@ impl ReasoningEffort {
             ReasoningEffort::Medium => "medium",
             ReasoningEffort::High => "high",
             ReasoningEffort::Xhigh => "xhigh",
+            ReasoningEffort::Max => "max",
         }
     }
 
@@ -74,6 +76,7 @@ impl ReasoningEffort {
             ReasoningEffort::Medium => "Medium",
             ReasoningEffort::High => "High",
             ReasoningEffort::Xhigh => "Xhigh",
+            ReasoningEffort::Max => "Max",
         }
     }
 
@@ -85,6 +88,7 @@ impl ReasoningEffort {
             ReasoningEffort::Medium => "med",
             ReasoningEffort::High => "high",
             ReasoningEffort::Xhigh => "xhigh",
+            ReasoningEffort::Max => "max",
         }
     }
 
@@ -108,6 +112,7 @@ impl std::str::FromStr for ReasoningEffort {
             "medium" => Ok(ReasoningEffort::Medium),
             "high" => Ok(ReasoningEffort::High),
             "xhigh" => Ok(ReasoningEffort::Xhigh),
+            "max" => Ok(ReasoningEffort::Max),
             _ => Err(ParseReasoningEffortError(s.to_string())),
         }
     }
@@ -575,6 +580,7 @@ ui:
             ReasoningEffort::Medium,
             ReasoningEffort::High,
             ReasoningEffort::Xhigh,
+            ReasoningEffort::Max,
         ];
         for effort in all {
             assert_eq!(ReasoningEffort::from_str(effort.as_str()), Ok(effort));
@@ -587,6 +593,7 @@ ui:
         assert_eq!(ReasoningEffort::Minimal.short_label(), "min");
         assert_eq!(ReasoningEffort::Medium.short_label(), "med");
         assert_eq!(ReasoningEffort::Xhigh.short_label(), "xhigh");
+        assert_eq!(ReasoningEffort::Max.short_label(), "max");
         assert_eq!(ReasoningEffort::Default.short_label(), "default");
         assert!(!ReasoningEffort::Default.is_set());
         assert!(ReasoningEffort::Low.is_set());
@@ -602,6 +609,7 @@ ui:
             ("medium", ReasoningEffort::Medium),
             ("high", ReasoningEffort::High),
             ("xhigh", ReasoningEffort::Xhigh),
+            ("max", ReasoningEffort::Max),
         ];
         for (text, expected) in cases {
             let yaml = format!(
