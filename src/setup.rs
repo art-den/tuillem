@@ -186,6 +186,7 @@ pub fn run_setup_wizard() -> Result<Config> {
             Some(default_model.clone())
         },
         models: all_models,
+        reasoning_effort: None,
     };
 
     let config = Config {
