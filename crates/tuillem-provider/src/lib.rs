@@ -51,8 +51,10 @@ pub struct ChatRequest {
     pub max_tokens: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
+    /// Reasoning master switch; false means providers may send an explicit disable.
     #[serde(default)]
     pub thinking: bool,
+    /// Effort level; ignored when `thinking` is false.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
 }
@@ -153,6 +155,7 @@ pub fn create_provider(config: &ProviderConfig) -> Result<Arc<dyn Provider>, Pro
                 api_key,
                 base_url,
                 config.models.clone(),
+                config.send_reasoning_none,
             )))
         }
         ProviderType::Openrouter => {
@@ -169,6 +172,7 @@ pub fn create_provider(config: &ProviderConfig) -> Result<Arc<dyn Provider>, Pro
                 api_key,
                 base_url,
                 config.models.clone(),
+                config.send_reasoning_none,
             )))
         }
         ProviderType::Ollama => {

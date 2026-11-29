@@ -6,22 +6,32 @@ use crate::{
     buffered_sse_stream,
 };
 
+const REASONING_EFFORT_NONE: &str = "none";
+
 pub struct OpenAiProvider {
     provider_name: String,
     client: Client,
     api_key: String,
     base_url: String,
     models: Vec<String>,
+    send_reasoning_none: bool,
 }
 
 impl OpenAiProvider {
-    pub fn new(name: &str, api_key: &str, base_url: &str, models: Vec<String>) -> Self {
+    pub fn new(
+        name: &str,
+        api_key: &str,
+        base_url: &str,
+        models: Vec<String>,
+        send_reasoning_none: bool,
+    ) -> Self {
         Self {
             provider_name: name.to_string(),
             client: Client::new(),
             api_key: api_key.to_string(),
             base_url: base_url.trim_end_matches('/').to_string(),
             models,
+            send_reasoning_none,
         }
     }
 }
@@ -59,11 +69,23 @@ impl Provider for OpenAiProvider {
         if let Some(temp) = request.temperature {
             body["temperature"] = serde_json::json!(temp);
         }
-        if let Some(effort) = request.reasoning_effort.filter(|e| e.is_set()) {
+        // Thinking off => explicit disable; an absent param does not disable
+        // reasoning-by-default servers (vLLM, llama.cpp).
+        let effort: Option<&str> = if request.thinking {
+            request
+                .reasoning_effort
+                .filter(|e| e.is_set())
+                .map(|e| e.as_str())
+        } else if self.send_reasoning_none {
+            Some(REASONING_EFFORT_NONE)
+        } else {
+            None
+        };
+        if let Some(effort) = effort {
             if self.provider_name == "openrouter" {
-                body["reasoning"] = serde_json::json!({ "effort": effort.as_str() });
+                body["reasoning"] = serde_json::json!({ "effort": effort });
             } else {
-                body["reasoning_effort"] = serde_json::json!(effort.as_str());
+                body["reasoning_effort"] = serde_json::json!(effort);
             }
         }
 
@@ -187,41 +209,72 @@ mod tests {
         server
     }
 
-    async fn sent_body(provider_name: &str, effort: Option<ReasoningEffort>) -> serde_json::Value {
+    async fn sent_body(
+        provider_name: &str,
+        effort: Option<ReasoningEffort>,
+        thinking: bool,
+        send_none: bool,
+    ) -> serde_json::Value {
         let server = mock_chat_server().await;
-        let provider = OpenAiProvider::new(provider_name, "k", &server.uri(), vec![]);
-        let _stream = provider
-            .send(chat_request("test-model", effort))
-            .await
-            .expect("send failed");
+        let provider = OpenAiProvider::new(provider_name, "k", &server.uri(), vec![], send_none);
+        let mut request = chat_request("test-model", effort);
+        request.thinking = thinking;
+        let _stream = provider.send(request).await.expect("send failed");
         let received = server.received_requests().await.expect("no requests");
         serde_json::from_slice(&received[0].body).expect("body should be JSON")
     }
 
     #[tokio::test]
     async fn openai_sends_flat_reasoning_effort() {
-        let body = sent_body("openai", Some(ReasoningEffort::Medium)).await;
+        let body = sent_body("openai", Some(ReasoningEffort::Medium), true, true).await;
         assert_eq!(body["reasoning_effort"], "medium");
         assert!(body.get("reasoning").is_none());
     }
 
     #[tokio::test]
     async fn openrouter_sends_nested_reasoning_effort() {
-        let body = sent_body("openrouter", Some(ReasoningEffort::Xhigh)).await;
+        let body = sent_body("openrouter", Some(ReasoningEffort::Xhigh), true, true).await;
         assert_eq!(body["reasoning"]["effort"], "xhigh");
         assert!(body.get("reasoning_effort").is_none());
     }
 
     #[tokio::test]
-    async fn no_effort_adds_no_keys() {
-        let body = sent_body("openai", None).await;
+    async fn thinking_on_no_effort_adds_no_keys() {
+        let body = sent_body("openai", None, true, true).await;
         assert!(body.get("reasoning_effort").is_none());
         assert!(body.get("reasoning").is_none());
     }
 
     #[tokio::test]
-    async fn default_effort_adds_no_keys() {
-        let body = sent_body("openai", Some(ReasoningEffort::Default)).await;
+    async fn thinking_on_default_effort_adds_no_keys() {
+        let body = sent_body("openai", Some(ReasoningEffort::Default), true, true).await;
+        assert!(body.get("reasoning_effort").is_none());
+        assert!(body.get("reasoning").is_none());
+    }
+
+    #[tokio::test]
+    async fn thinking_off_sends_flat_reasoning_none() {
+        let body = sent_body("openai", None, false, true).await;
+        assert_eq!(body["reasoning_effort"], "none");
+        assert!(body.get("reasoning").is_none());
+    }
+
+    #[tokio::test]
+    async fn thinking_off_sends_nested_reasoning_none() {
+        let body = sent_body("openrouter", None, false, true).await;
+        assert_eq!(body["reasoning"]["effort"], "none");
+        assert!(body.get("reasoning_effort").is_none());
+    }
+
+    #[tokio::test]
+    async fn thinking_off_wins_over_set_effort() {
+        let body = sent_body("openai", Some(ReasoningEffort::High), false, true).await;
+        assert_eq!(body["reasoning_effort"], "none");
+    }
+
+    #[tokio::test]
+    async fn send_reasoning_none_off_adds_no_keys() {
+        let body = sent_body("openai", None, false, false).await;
         assert!(body.get("reasoning_effort").is_none());
         assert!(body.get("reasoning").is_none());
     }

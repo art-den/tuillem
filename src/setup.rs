@@ -187,6 +187,7 @@ pub fn run_setup_wizard() -> Result<Config> {
         },
         models: all_models,
         reasoning_effort: None,
+        send_reasoning_none: true,
     };
 
     let config = Config {
