@@ -1,5 +1,7 @@
 use tuillem_core::actions::Action;
 
+pub(crate) const NEW_CHAT_TITLE: &str = "New Chat";
+
 /// Result of parsing a slash command.
 #[derive(Debug, Clone)]
 pub struct CommandResult {
@@ -21,7 +23,7 @@ pub struct CommandResult {
     pub initial_message: Option<String>,
     /// Search query to populate sidebar search and trigger FTS.
     pub search_query: Option<String>,
-    /// Keep current model/provider (don't reset to defaults).
+    /// Keep current model/provider in a new chat (default true).
     pub keep_model: bool,
 }
 
@@ -124,24 +126,34 @@ pub fn parse_command(input: &str, prefix: &str, ctx: &CommandContext) -> Option<
     Some(match cmd.as_str() {
         "help" => CommandResult::help(),
         "new" => {
+            // "/new reset [prompt]" starts a chat with the default model.
+            let mut tokens = args.splitn(2, char::is_whitespace);
+            let word = tokens.next().unwrap_or("");
+            let rest = tokens.next().map(str::trim).unwrap_or("").to_string();
+            let reset = word.eq_ignore_ascii_case("reset");
             let mut r = CommandResult::action(
                 Action::CreateSession {
-                    title: "New Chat".to_string(),
+                    title: NEW_CHAT_TITLE.to_string(),
                 },
-                "New conversation created",
+                if reset {
+                    "New conversation (default model)".to_string()
+                } else {
+                    "New conversation".to_string()
+                },
             );
-            if !args.is_empty() {
-                r.initial_message = Some(args.to_string());
-                r.message = Some(format!("New conversation: {}", args));
+            r.keep_model = !reset;
+            if !rest.is_empty() {
+                r.initial_message = Some(rest.clone());
+                r.message = Some(format!("New conversation: {}", rest));
             }
             r
         }
         "ct" => {
             let mut r = CommandResult::action(
                 Action::CreateSession {
-                    title: "New Chat".to_string(),
+                    title: NEW_CHAT_TITLE.to_string(),
                 },
-                "New conversation (same model/provider)",
+                "New conversation (same model)",
             );
             r.keep_model = true;
             if !args.is_empty() {
@@ -432,11 +444,11 @@ pub fn render_commands_help(
         ]),
         Line::from(vec![
             Span::styled(format!("  {}new [prompt]   ", p), normal),
-            Span::styled("Create new conversation", dim),
+            Span::styled("New chat, same model (`reset` to use default)", dim),
         ]),
         Line::from(vec![
             Span::styled(format!("  {}ct [prompt]    ", p), normal),
-            Span::styled("Change topic (new chat, same model)", dim),
+            Span::styled("Alias of /new", dim),
         ]),
         Line::from(vec![
             Span::styled(format!("  {}clear          ", p), normal),
@@ -561,6 +573,36 @@ mod tests {
                 .unwrap()
                 .contains("New conversation")
         );
+    }
+
+    #[test]
+    fn test_new_keeps_model_by_default() {
+        let ctx = test_ctx();
+        let result = parse_command("/new", "/", &ctx).unwrap();
+        assert!(result.keep_model);
+    }
+
+    #[test]
+    fn test_new_reset_resets_model() {
+        let ctx = test_ctx();
+        let result = parse_command("/new reset", "/", &ctx).unwrap();
+        assert!(!result.keep_model);
+        assert!(result.message.as_ref().unwrap().contains("default"));
+    }
+
+    #[test]
+    fn test_new_reset_with_prompt() {
+        let ctx = test_ctx();
+        let result = parse_command("/new reset what about cats", "/", &ctx).unwrap();
+        assert!(!result.keep_model);
+        assert_eq!(result.initial_message.as_deref(), Some("what about cats"));
+    }
+
+    #[test]
+    fn test_ct_keeps_model() {
+        let ctx = test_ctx();
+        let result = parse_command("/ct", "/", &ctx).unwrap();
+        assert!(result.keep_model);
     }
 
     #[test]

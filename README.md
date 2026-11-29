@@ -172,7 +172,7 @@ Type in the message box:
 | Command | Action |
 |---------|--------|
 | `/help` | Show all commands |
-| `/new [prompt]` | New conversation, optionally with an initial message |
+| `/new [prompt]` | New conversation, keeping current model (`/new reset` uses the default model) |
 | `/set think` / `/set nothink` | Toggle thinking mode |
 | `/set model <name>` | Switch model (fuzzy match) |
 | `/set provider <name>` | Switch provider |

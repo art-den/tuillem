@@ -563,18 +563,7 @@ impl App {
                     return;
                 }
                 KeyCode::Char('n') => {
-                    let _ = self.action_tx.send(Action::CreateSession {
-                        title: "New Chat".to_string(),
-                    });
-                    // Reset to default model/provider
-                    if !self.default_provider.is_empty() {
-                        let _ = self.action_tx.send(Action::SwitchModel {
-                            provider: self.default_provider.clone(),
-                            model: self.default_model.clone(),
-                        });
-                    }
-                    self.focus = Focus::Input;
-                    self.update_focus_state();
+                    self.start_new_conversation(true);
                     return;
                 }
                 KeyCode::Char('r') => {
@@ -999,6 +988,27 @@ impl App {
         }
     }
 
+    /// Create a new chat, keeping the current model unless `keep_model` is false.
+    /// Returns false if the coordinator is disconnected.
+    fn start_new_conversation(&mut self, keep_model: bool) -> bool {
+        if let Err(e) = self.action_tx.send(Action::CreateSession {
+            title: commands::NEW_CHAT_TITLE.to_string(),
+        }) {
+            warn!("Failed to send CreateSession: {e}");
+            self.state.error = Some(format!("Internal error: coordinator disconnected ({e})"));
+            return false;
+        }
+        if !keep_model && !self.default_provider.is_empty() {
+            let _ = self.action_tx.send(Action::SwitchModel {
+                provider: self.default_provider.clone(),
+                model: self.default_model.clone(),
+            });
+        }
+        self.focus = Focus::Input;
+        self.update_focus_state();
+        true
+    }
+
     fn execute_control_action(&mut self, action: ControlAction) {
         match action {
             ControlAction::SwitchModel => {
@@ -1008,17 +1018,7 @@ impl App {
                 self.open_provider_popup();
             }
             ControlAction::NewConversation => {
-                let _ = self.action_tx.send(Action::CreateSession {
-                    title: "New Chat".to_string(),
-                });
-                if !self.default_provider.is_empty() {
-                    let _ = self.action_tx.send(Action::SwitchModel {
-                        provider: self.default_provider.clone(),
-                        model: self.default_model.clone(),
-                    });
-                }
-                self.focus = Focus::Input;
-                self.update_focus_state();
+                self.start_new_conversation(true);
             }
             ControlAction::RegenerateResponse => {
                 if !self.state.is_streaming {
@@ -1258,9 +1258,7 @@ impl App {
                                 id: session_id.clone(),
                             });
                         }
-                        let _ = self.action_tx.send(Action::CreateSession {
-                            title: "New Chat".to_string(),
-                        });
+                        self.start_new_conversation(true);
                         self.state.messages.clear();
                         self.state.streaming_text.clear();
                         self.state.streaming_thinking.clear();
@@ -1682,22 +1680,15 @@ impl App {
 
         // Send action to coordinator
         if let Some(action) = result.action {
-            // For CreateSession, reset to default model unless keep_model is set
             let is_new_session = matches!(action, Action::CreateSession { .. });
-            if let Err(e) = self.action_tx.send(action) {
+            if is_new_session {
+                if !self.start_new_conversation(result.keep_model) {
+                    return;
+                }
+            } else if let Err(e) = self.action_tx.send(action) {
                 warn!("Failed to send command action: {e}");
                 self.state.error = Some(format!("Internal error: coordinator disconnected ({e})"));
                 return;
-            }
-            if is_new_session && !result.keep_model && !self.default_provider.is_empty() {
-                let _ = self.action_tx.send(Action::SwitchModel {
-                    provider: self.default_provider.clone(),
-                    model: self.default_model.clone(),
-                });
-            }
-            if is_new_session {
-                self.focus = Focus::Input;
-                self.update_focus_state();
             }
             // Send initial message if provided (e.g. /new tell me about vegetables)
             if let Some(msg) = result.initial_message {
