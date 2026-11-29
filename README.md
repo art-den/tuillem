@@ -173,7 +173,7 @@ Type in the message box:
 | Command | Action |
 |---------|--------|
 | `/help` | Show all commands |
-| `/new [prompt]` | New conversation, optionally with an initial message |
+| `/new [prompt]` | New conversation, keeping current model (`/new reset` uses the default model) |
 | `/set think` / `/set nothink` | Toggle thinking mode (master switch for reasoning sent to the server) |
 | `/set effort [level]` | Set reasoning effort (`default`/`minimal`/`low`/`medium`/`high`/`xhigh`/`max`); no level opens a popup; applies while thinking is on |
 | `/set model <name>` | Switch model (fuzzy match) |
