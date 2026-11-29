@@ -406,10 +406,11 @@ impl Coordinator {
             max_tokens: None,
             temperature: None,
             thinking: self.thinking_enabled,
+            // Thinking is the master switch; providers turn thinking=false into an explicit disable.
             reasoning_effort: self
-                .reasoning_effort
-                .is_set()
-                .then_some(self.reasoning_effort),
+                .thinking_enabled
+                .then_some(self.reasoning_effort)
+                .filter(|e| e.is_set()),
         })
     }
 
@@ -677,6 +678,7 @@ impl Coordinator {
             system: Some("You generate short conversation titles. Reply with ONLY the title text — no quotes, no markdown, no explanation, no punctuation at the end.".to_string()),
             max_tokens: Some(50),
             temperature: Some(0.3),
+            // Titles never need reasoning; endpoints may send an explicit disable.
             thinking: false,
             reasoning_effort: None,
         };
@@ -1222,6 +1224,9 @@ mod tests {
         spawn_coordinator(coordinator, action_rx, event_tx);
 
         action_tx
+            .send(Action::SetThinking { enabled: true })
+            .unwrap();
+        action_tx
             .send(Action::SendMessage {
                 content: "hello".to_string(),
             })
@@ -1229,6 +1234,35 @@ mod tests {
         let req = request_with_content(&recorders[0], "hello").await;
         assert_eq!(req.reasoning_effort, Some(ReasoningEffort::Medium));
         assert_eq!(req.model, "m1");
+    }
+
+    #[tokio::test]
+    async fn effort_not_sent_when_thinking_disabled() {
+        let (coordinator, recorders) = setup(&["p1"], &[("p1", ReasoningEffort::High)]);
+        let (action_tx, action_rx) = mpsc::unbounded_channel();
+        let (event_tx, _event_rx) = mpsc::unbounded_channel();
+        spawn_coordinator(coordinator, action_rx, event_tx);
+
+        // thinking stays disabled: effort must not reach the request
+        action_tx
+            .send(Action::SendMessage {
+                content: "hello".to_string(),
+            })
+            .unwrap();
+        let req = request_with_content(&recorders[0], "hello").await;
+        assert_eq!(req.reasoning_effort, None);
+
+        // enabling thinking makes the same effort take effect in requests
+        action_tx
+            .send(Action::SetThinking { enabled: true })
+            .unwrap();
+        action_tx
+            .send(Action::SendMessage {
+                content: "again".to_string(),
+            })
+            .unwrap();
+        let req = request_with_content(&recorders[0], "again").await;
+        assert_eq!(req.reasoning_effort, Some(ReasoningEffort::High));
     }
 
     #[tokio::test]

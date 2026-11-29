@@ -44,6 +44,10 @@
 # ---------------------------------------------------------------------------
 # Default reasoning effort level per provider:
 # default (not set), minimal, low, medium, high, xhigh, max
+# Effort only applies while thinking is enabled (show_thinking / Ctrl+T).
+# For OpenAI-compatible/OpenRouter providers, thinking off sends an explicit
+# reasoning-disable param (reasoning_effort: "none"); set the provider's
+# send_reasoning_none: false if a server rejects it (e.g. OpenAI gpt-4o).
 providers:
   - name: anthropic
     provider_type: anthropic
@@ -60,6 +64,7 @@ providers:
   #   api_key: "${OPENAI_API_KEY}"
   #   default_model: gpt-4o
   #   # reasoning_effort: default
+  #   # send_reasoning_none: false  # gpt-4o may reject reasoning_effort: "none"
   #   models:
   #     - gpt-4o
   #     - gpt-4o-mini
@@ -134,6 +139,6 @@ defaults:
 # ---------------------------------------------------------------------------
 ui:
   sidebar_width: 30       # Width of the conversation sidebar in columns
-  show_thinking: false     # Show the model's thinking/reasoning tokens
+  show_thinking: false     # Show thinking tokens; master switch for reasoning sent to providers
   show_token_usage: true   # Display token usage after each response
   mouse: true              # Enable mouse support in the terminal

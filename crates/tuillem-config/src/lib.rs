@@ -160,6 +160,10 @@ pub struct ProviderConfig {
     pub models: Vec<String>,
     #[serde(default)]
     pub reasoning_effort: Option<ReasoningEffort>,
+    /// Send an explicit reasoning-disable param (e.g. `reasoning_effort: "none"`)
+    /// while thinking is off. Disable for servers that reject it on non-reasoning models.
+    #[serde(default = "default_true")]
+    pub send_reasoning_none: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -628,6 +632,16 @@ ui:
             "providers:\n  - name: p\n    provider_type: openai\n    reasoning_effort: turbo\n";
         let err = Config::from_yaml(yaml).expect_err("unknown effort value must fail");
         assert!(matches!(err, ConfigError::Parse(_)), "got {err:?}");
+    }
+
+    #[test]
+    fn test_send_reasoning_none_defaults_true_and_overridable() {
+        let base = "providers:\n  - name: p\n    provider_type: openai\n    api_key: k\n";
+        let config = Config::from_yaml(base).unwrap();
+        assert!(config.providers[0].send_reasoning_none);
+        let yaml = format!("{base}    send_reasoning_none: false\n");
+        let config = Config::from_yaml(&yaml).unwrap();
+        assert!(!config.providers[0].send_reasoning_none);
     }
 
     #[test]
