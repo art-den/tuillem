@@ -254,6 +254,11 @@ pub struct UiConfig {
     pub command_prefix: String,
     #[serde(default = "default_true")]
     pub nerd_fonts: bool,
+    /// Remap non-Latin layout keys (Cyrillic, Greek, Arabic, ...) onto the Latin
+    /// char of the same physical key for shortcut handling. Off by default to
+    /// avoid surprises with exotic layouts.
+    #[serde(default)]
+    pub non_latin_layout: bool,
     #[serde(default = "default_color_mode")]
     pub color_mode: String,
     #[serde(default = "default_stream_visible_lines")]
@@ -293,6 +298,7 @@ impl Default for UiConfig {
             scroll_lines: default_scroll_lines(),
             command_prefix: default_command_prefix(),
             nerd_fonts: true,
+            non_latin_layout: false,
             color_mode: default_color_mode(),
             stream_visible_lines: default_stream_visible_lines(),
         }
@@ -501,6 +507,7 @@ mod tests {
         assert!(config.ui.show_token_usage);
         assert!(config.ui.mouse);
         assert_eq!(config.ui.layout, "loose");
+        assert!(!config.ui.non_latin_layout);
     }
 
     #[test]
@@ -546,6 +553,7 @@ ui:
   show_thinking: true
   show_token_usage: false
   mouse: false
+  non_latin_layout: true
 "##;
         let config = Config::from_yaml(yaml).expect("should parse full config");
         assert_eq!(config.editor, "nvim");
@@ -569,6 +577,7 @@ ui:
         assert!(config.ui.show_thinking);
         assert!(!config.ui.show_token_usage);
         assert!(!config.ui.mouse);
+        assert!(config.ui.non_latin_layout);
 
         // Theme check
         let dark = config.themes.get("dark").expect("dark theme should exist");
