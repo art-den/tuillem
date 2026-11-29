@@ -93,6 +93,7 @@ impl SettingsPanel {
         scroll_lines: u16,
         command_prefix: &str,
         nerd_fonts: bool,
+        non_latin_layout: bool,
         stream_visible_lines: u16,
         color_mode: &str,
         available_models: &[(String, Vec<String>)],
@@ -242,6 +243,11 @@ impl SettingsPanel {
                 label: "Nerd Fonts".to_string(),
                 key: "ui.nerd_fonts".to_string(),
                 value: SettingValue::Bool(nerd_fonts),
+            },
+            SettingItem {
+                label: "Non-Latin Layout".to_string(),
+                key: "ui.non_latin_layout".to_string(),
+                value: SettingValue::Bool(non_latin_layout),
             },
             SettingItem {
                 label: "Color Mode".to_string(),

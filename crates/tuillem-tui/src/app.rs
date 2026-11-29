@@ -35,6 +35,178 @@ pub enum Focus {
     Input,
 }
 
+/// Maps a non-Latin char to the Latin char sharing the same physical key, so
+/// vim-style shortcuts keep working with popular non-Latin keyboard layouts.
+/// Sources: xkeyboard-config symbols (ru, ua, by, kz, gr, ara, il, rs) and kbdlayout.info.
+/// The Russian arm also covers shared UA/BY/KZ positions. Serbian QWERTZ letters that
+/// collide with Russian ones (а, т, и...) and the triply-ambiguous 'і' are deliberately
+/// skipped: which key a char sits on cannot be resolved without layout state.
+fn unicode_to_latin(c: char) -> Option<char> {
+    let mapped = match c.to_lowercase().next()? {
+        // Russian ЙЦУКЕН
+        'й' => 'q',
+        'ц' => 'w',
+        'у' => 'e',
+        'к' => 'r',
+        'е' => 't',
+        'н' => 'y',
+        'г' => 'u',
+        'ш' => 'i',
+        'щ' => 'o',
+        'з' => 'p',
+        'х' => '[',
+        'ъ' => ']',
+        'ф' => 'a',
+        'ы' => 's',
+        'в' => 'd',
+        'а' => 'f',
+        'п' => 'g',
+        'р' => 'h',
+        'о' => 'j',
+        'л' => 'k',
+        'д' => 'l',
+        'ж' => ';',
+        'э' => '\'',
+        'я' => 'z',
+        'ч' => 'x',
+        'с' => 'c',
+        'м' => 'v',
+        'и' => 'b',
+        'т' => 'n',
+        'ь' => 'm',
+        'б' => ',',
+        'ю' => '.',
+        'ё' => '`',
+        // Ukrainian / Belarusian / Kazakh letters unique to those layouts
+        'ї' => ']',
+        'є' => '\'',
+        'ґ' => '\\',
+        'ў' => 'o',
+        'ә' => '2',
+        'ң' => '4',
+        'ғ' => '5',
+        'ү' => '8',
+        'ұ' => '9',
+        'қ' => '0',
+        'ө' => '-',
+        'һ' => '=',
+        // Serbian-specific Cyrillic letters (absent from other layouts)
+        'љ' => 'q',
+        'њ' => 'w',
+        'ђ' => ']',
+        'ћ' => '\'',
+        'ј' => 'j',
+        'џ' => 'x',
+        // Greek
+        'α' => 'a',
+        'β' => 'b',
+        'γ' => 'g',
+        'δ' => 'd',
+        'ε' => 'e',
+        'ζ' => 'z',
+        'η' => 'h',
+        'θ' => 'u',
+        'ι' => 'i',
+        'κ' => 'k',
+        'λ' => 'l',
+        'μ' => 'm',
+        'ν' => 'n',
+        'ξ' => 'j',
+        'ο' => 'o',
+        'π' => 'p',
+        'ρ' => 'r',
+        'σ' => 's',
+        'ς' => 'w',
+        'τ' => 't',
+        'υ' => 'y',
+        'φ' => 'f',
+        'χ' => 'x',
+        'ψ' => 'c',
+        'ω' => 'v',
+        // Arabic 101 PC
+        'ض' => 'q',
+        'ص' => 'w',
+        'ث' => 'e',
+        'ق' => 'r',
+        'ف' => 't',
+        'غ' => 'y',
+        'ع' => 'u',
+        'ه' => 'i',
+        'خ' => 'o',
+        'ح' => 'p',
+        'ج' => '[',
+        'د' => ']',
+        'ش' => 'a',
+        'س' => 's',
+        'ي' => 'd',
+        'ب' => 'f',
+        'ل' => 'g',
+        'ا' => 'h',
+        'ت' => 'j',
+        'ن' => 'k',
+        'م' => 'l',
+        'ك' => ';',
+        'ط' => '\'',
+        'ئ' => 'z',
+        'ء' => 'x',
+        'ؤ' => 'c',
+        'ر' => 'v',
+        'ى' => 'n',
+        'ة' => 'm',
+        'و' => ',',
+        'ز' => '.',
+        'ظ' => '/',
+        'ذ' => '`',
+        // Hebrew 101
+        'ק' => 'e',
+        'ר' => 'r',
+        'א' => 't',
+        'ט' => 'y',
+        'ו' => 'u',
+        'ן' => 'i',
+        'ם' => 'o',
+        'פ' => 'p',
+        'ש' => 'a',
+        'ד' => 's',
+        'ג' => 'd',
+        'כ' => 'f',
+        'ע' => 'g',
+        'י' => 'h',
+        'ח' => 'j',
+        'ל' => 'k',
+        'ך' => 'l',
+        'ף' => ';',
+        'ז' => 'z',
+        'ס' => 'x',
+        'ב' => 'c',
+        'ה' => 'v',
+        'נ' => 'b',
+        'מ' => 'n',
+        'צ' => 'm',
+        'ת' => ',',
+        'ץ' => '.',
+        _ => return None,
+    };
+    if c.is_uppercase() && mapped.is_ascii_alphabetic() {
+        Some(mapped.to_ascii_uppercase())
+    } else {
+        Some(mapped)
+    }
+}
+
+/// Rewrites `KeyCode::Char` to its Latin equivalent while preserving modifiers.
+fn normalize_key_layout(key: KeyEvent) -> KeyEvent {
+    if let KeyCode::Char(c) = key.code
+        && let Some(latin) = unicode_to_latin(c)
+    {
+        return KeyEvent {
+            code: KeyCode::Char(latin),
+            ..key
+        };
+    }
+    key
+}
+
 /// A simple selection popup for models or providers.
 #[derive(Debug, Clone)]
 pub struct SelectionPopup {
@@ -109,6 +281,8 @@ pub struct App {
     pub command_prefix: String,
     /// Use Nerd Font / Powerline glyphs for bubble corners (default true).
     pub nerd_fonts: bool,
+    /// Remap non-Latin layout keys to the Latin char of the same physical key for shortcuts (default false).
+    pub non_latin_layout: bool,
     /// Colour mode: "truecolor", "256", "basic", or "auto" (default "auto").
     pub color_mode: String,
     /// Set when /clear is issued; next Enter confirms.
@@ -169,6 +343,7 @@ impl App {
             sidebar_collapsed: false,
             command_prefix: "/".to_string(),
             nerd_fonts: true,
+            non_latin_layout: false,
             color_mode: "auto".to_string(),
             pending_clear: false,
             help_scroll: 0,
@@ -541,7 +716,36 @@ impl App {
         }
     }
 
+    /// True when a keypress must reach a text field verbatim
+    /// instead of being interpreted as a shortcut.
+    fn key_targets_text_entry(&self, key: &KeyEvent) -> bool {
+        // Ctrl+letter is a command, not typed text: normalize it even when a text field is focused.
+        if key.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        match &self.overlay {
+            Overlay::None => {}
+            Overlay::Settings(panel) => return panel.editing,
+            _ => return false,
+        }
+        if self.sidebar_renaming.is_some() {
+            return true;
+        }
+        match self.focus {
+            Focus::Input => true,
+            Focus::Sidebar => self.sidebar.search_focused,
+            Focus::Conversation => false,
+        }
+    }
+
     pub fn handle_key_event(&mut self, key: KeyEvent) {
+        // Normalize foreign-layout keys for shortcuts unless a text field owns the input.
+        let key = if self.non_latin_layout && !self.key_targets_text_entry(&key) {
+            normalize_key_layout(key)
+        } else {
+            key
+        };
+
         // Handle overlay keys first
         if !matches!(self.overlay, Overlay::None) {
             self.handle_overlay_key(key);
@@ -1436,6 +1640,7 @@ impl App {
             self.scroll_lines,
             &self.command_prefix,
             self.nerd_fonts,
+            self.non_latin_layout,
             self.conversation.stream_visible_lines,
             &self.color_mode,
             &self.available_models,
@@ -1521,6 +1726,9 @@ impl App {
             if let Some(v) = panel.get_value("ui.nerd_fonts") {
                 self.nerd_fonts = v == "on";
             }
+            if let Some(v) = panel.get_value("ui.non_latin_layout") {
+                self.non_latin_layout = v == "on";
+            }
             if let Some(v) = panel.get_value("ui.color_mode") {
                 self.color_mode = v;
             }
@@ -1559,6 +1767,7 @@ impl App {
         config.ui.scroll_lines = self.scroll_lines;
         config.ui.command_prefix = self.command_prefix.clone();
         config.ui.nerd_fonts = self.nerd_fonts;
+        config.ui.non_latin_layout = self.non_latin_layout;
         config.ui.color_mode = self.color_mode.clone();
         config.ui.stream_visible_lines = self.conversation.stream_visible_lines;
         if !self.default_provider.is_empty() {
@@ -1926,6 +2135,7 @@ impl App {
         self.scroll_lines = config.ui.scroll_lines;
         self.command_prefix = config.ui.command_prefix.clone();
         self.nerd_fonts = config.ui.nerd_fonts;
+        self.non_latin_layout = config.ui.non_latin_layout;
         self.conversation.stream_visible_lines = config.ui.stream_visible_lines;
 
         // Defaults
@@ -2088,5 +2298,80 @@ impl App {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn russian_delete_key_maps_to_latin_d() {
+        let k = normalize_key_layout(KeyEvent::new(KeyCode::Char('в'), KeyModifiers::NONE));
+        assert_eq!(k.code, KeyCode::Char('d'));
+    }
+
+    #[test]
+    fn russian_navigation_keys_map_to_vim_keys() {
+        for (cyr, latin) in [('о', 'j'), ('л', 'k'), ('р', 'h'), ('н', 'y'), ('п', 'g')] {
+            let k = normalize_key_layout(KeyEvent::new(KeyCode::Char(cyr), KeyModifiers::NONE));
+            assert_eq!(k.code, KeyCode::Char(latin), "failed for {cyr}");
+        }
+    }
+
+    #[test]
+    fn uppercase_cyrillic_maps_to_uppercase_latin() {
+        // Shift+ physical G key in Russian layout produces 'П'; app binds 'G'.
+        let k = normalize_key_layout(KeyEvent::new(KeyCode::Char('П'), KeyModifiers::SHIFT));
+        assert_eq!(k.code, KeyCode::Char('G'));
+    }
+
+    #[test]
+    fn latin_and_non_char_keys_unchanged() {
+        let k = normalize_key_layout(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE));
+        assert_eq!(k.code, KeyCode::Char('d'));
+        let k = normalize_key_layout(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        assert_eq!(k.code, KeyCode::Down);
+    }
+
+    #[test]
+    fn normalization_preserves_modifiers() {
+        let k = normalize_key_layout(KeyEvent::new(KeyCode::Char('и'), KeyModifiers::CONTROL));
+        assert_eq!(k.code, KeyCode::Char('b'));
+        assert!(k.modifiers.contains(KeyModifiers::CONTROL));
+    }
+
+    #[test]
+    fn unique_ukrainian_belarusian_kazakh_letters() {
+        assert_eq!(unicode_to_latin('ї'), Some(']'));
+        assert_eq!(unicode_to_latin('є'), Some('\''));
+        assert_eq!(unicode_to_latin('ґ'), Some('\\'));
+        assert_eq!(unicode_to_latin('ў'), Some('o'));
+        assert_eq!(unicode_to_latin('қ'), Some('0'));
+        assert_eq!(unicode_to_latin('ә'), Some('2'));
+        // 'і' sits on 's' in Ukrainian, 'b' in Belarusian, '3' in Kazakh: skipped.
+        assert_eq!(unicode_to_latin('і'), None);
+    }
+
+    #[test]
+    fn serbian_specific_letters_map() {
+        assert_eq!(unicode_to_latin('ј'), Some('j'));
+        assert_eq!(unicode_to_latin('љ'), Some('q'));
+        assert_eq!(unicode_to_latin('њ'), Some('w'));
+        assert_eq!(unicode_to_latin('џ'), Some('x'));
+        // Shared Serbian/Russian letters follow the Russian position.
+        assert_eq!(unicode_to_latin('а'), Some('f'));
+    }
+
+    #[test]
+    fn greek_arabic_hebrew_map_unambiguously() {
+        assert_eq!(unicode_to_latin('λ'), Some('l'));
+        assert_eq!(unicode_to_latin('Λ'), Some('L'));
+        assert_eq!(unicode_to_latin('ς'), Some('w'));
+        assert_eq!(unicode_to_latin('ض'), Some('q'));
+        assert_eq!(unicode_to_latin('ز'), Some('.'));
+        assert_eq!(unicode_to_latin('ت'), Some('j'));
+        assert_eq!(unicode_to_latin('א'), Some('t'));
+        assert_eq!(unicode_to_latin('ת'), Some(','));
     }
 }
